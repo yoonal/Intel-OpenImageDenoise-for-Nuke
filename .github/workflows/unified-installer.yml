@@ -5,6 +5,9 @@ on:
       native_run:
         description: Optional successful multi-version native build run
         required: false
+      extra_native_run:
+        description: Optional additional successful native build run
+        required: false
 permissions:
   contents: write
   actions: read
@@ -29,6 +32,14 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.native_run }}
+          pattern: IntelOIDN-Nuke*-Windows
+          merge-multiple: true
+          path: native
+      - uses: actions/download-artifact@v4
+        if: inputs.extra_native_run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.extra_native_run }}
           pattern: IntelOIDN-Nuke*-Windows
           merge-multiple: true
           path: native
