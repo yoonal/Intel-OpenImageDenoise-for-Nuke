@@ -15,6 +15,9 @@ class IntelOIDN : public PlanarIop {
  bool hdr_=true,residual_=false;
  double mix_=1.;
  std::mutex mutex_;
+ Hash cached_hash_;
+ Box cached_bounds_;
+ std::vector<float> cached_result_;
 public:
  IntelOIDN(Node* n):PlanarIop(n){}
  int minimum_inputs()const{return 1;}
@@ -42,48 +45,79 @@ public:
   Int_knob(f,&memory_,"memory_mb","OIDN memory target (MB)");
   Tooltip(f,"0 keeps the OIDN default. This is not a limit on total Nuke memory.");
  }
- void _validate(bool) {copy_info();}
+ void _validate(bool for_real) {
+  copy_info();
+  for(int i=1;i<node_inputs();++i) {
+   if(Iop* in=dynamic_cast<Iop*>(input(i))) in->validate(for_real);
+  }
+ }
  void getRequests(const Box& box,const ChannelSet& channels,int count,RequestOutput&)const {
+  if(!input(0))return;
   input0().request(box,channels,count);
   ChannelSet requested(channels); requested += Mask_RGB;
   for(int i=0;i<node_inputs();++i) if(input(i)) input(i)->request(input(i)->info().format(),requested,count);
  }
+ Hash computeCacheKey(const Box& bounds)const {
+  Hash h;
+  for(int i=0;i<3;++i) {
+   if(Iop* in=dynamic_cast<Iop*>(input(i))) { h.append(true); h.append(in->hash().value()); }
+   else h.append(false);
+  }
+  h.append(bounds.x()); h.append(bounds.y()); h.append(bounds.r()); h.append(bounds.t());
+  h.append(quality_); h.append(device_); h.append(guidance_);
+  h.append(threads_); h.append(memory_); h.append(hdr_); h.append(residual_); h.append(mix_);
+  return h;
+ }
  void renderStripe(ImagePlane& plane) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if(aborted()||cancelled())return;
+  if(aborted()||cancelled()||!input(0))return;
   try {
    const Box bounds=info().format(); const int w=bounds.w(),h=bounds.h();
-   std::vector<float> images[3];
-   for(int i=0;i<3;++i) {
-    Iop* in=dynamic_cast<Iop*>(input(i)); if(!in)continue;
-    if(!in->tryValidate(true))throw std::runtime_error("Input validation failed");
-    const Box format=in->info().format();
-    if(format.x()!=bounds.x()||format.y()!=bounds.y()||format.r()!=bounds.r()||format.t()!=bounds.t())
-     throw std::runtime_error("Guide format differs from beauty; add a Reformat before the guide input");
-    ImagePlane src(bounds,false,Mask_RGB,3); in->fetchPlane(src);
-    images[i].resize(size_t(w)*h*3);
-    for(int y=0;y<h;++y)for(int x=0;x<w;++x)for(int c=0;c<3;++c)
-     images[i][(size_t(y)*w+x)*3+c]=src.readable()[c*src.chanStride()+y*src.rowStride()+x];
+   const Hash key=computeCacheKey(bounds);
+   if(cached_hash_!=key || cached_bounds_!=bounds || cached_result_.size()!=size_t(w)*h*3) {
+    std::vector<float> images[3];
+    for(int i=0;i<3;++i) {
+     Iop* in=dynamic_cast<Iop*>(input(i)); if(!in)continue;
+     const Box format=in->info().format();
+     if(format.x()!=bounds.x()||format.y()!=bounds.y()||format.r()!=bounds.r()||format.t()!=bounds.t())
+      throw std::runtime_error("Guide format differs from beauty; add a Reformat before the guide input");
+     ImagePlane src(bounds,false,Mask_RGB,3); in->fetchPlane(src);
+     const int cs=src.chanStride(),rs=src.rowStride(),xs=src.colStride();
+     const int cr=src.chanNo(Chan_Red),cg=src.chanNo(Chan_Green),cb=src.chanNo(Chan_Blue);
+     if(cr<0||cg<0||cb<0)throw std::runtime_error("Input is missing RGB channels");
+     const int chIdx[3]={cr,cg,cb};
+     images[i].resize(size_t(w)*h*3);
+     for(int y=0;y<h;++y)for(int x=0;x<w;++x)for(int c=0;c<3;++c)
+      images[i][(size_t(y)*w+x)*3+c]=src.readable()[chIdx[c]*cs+y*rs+x*xs];
+    }
+    ion::Settings settings; settings.quality=static_cast<ion::Quality>(quality_);
+    const oidn::DeviceType types[]={oidn::DeviceType::Default,oidn::DeviceType::CPU,oidn::DeviceType::SYCL,oidn::DeviceType::CUDA,oidn::DeviceType::HIP,oidn::DeviceType::Metal};
+    if(device_<0||device_>5||quality_<0||quality_>2)throw std::runtime_error("Invalid device or quality selection");
+    settings.device=types[device_]; settings.hdr=hdr_;settings.mix=float(mix_);
+    settings.residual=residual_;settings.threads=threads_;settings.memoryMB=memory_;
+    settings.prefilter=guidance_==0;settings.cleanAux=guidance_==1;
+    cached_result_=ion::denoise(w,h,images[0],images[1],images[2],settings,[&]{return aborted()||cancelled();});
+    cached_hash_=key;
+    cached_bounds_=bounds;
    }
-   ion::Settings settings; settings.quality=static_cast<ion::Quality>(quality_);
-   const oidn::DeviceType types[]={oidn::DeviceType::Default,oidn::DeviceType::CPU,oidn::DeviceType::SYCL,oidn::DeviceType::CUDA,oidn::DeviceType::HIP,oidn::DeviceType::Metal};
-   if(device_<0||device_>5||quality_<0||quality_>2)throw std::runtime_error("Invalid device or quality selection");
-   settings.device=types[device_]; settings.hdr=hdr_;settings.mix=float(mix_);
-   settings.residual=residual_;settings.threads=threads_;settings.memoryMB=memory_;
-   settings.prefilter=guidance_==0;settings.cleanAux=guidance_==1;
-   auto result=ion::denoise(w,h,images[0],images[1],images[2],settings,[&]{return aborted()||cancelled();});
    // Fetch all requested original channels so alpha and arbitrary AOVs survive.
+   plane.makeWritable();
    ImagePlane original(plane.bounds(),false,plane.channels(),plane.channels().size());
    input0().fetchPlane(original);
-   int c=0;
+   const int pcs=plane.chanStride(),prs=plane.rowStride(),pxs=plane.colStride();
+   const int ocs=original.chanStride(),ors=original.rowStride(),oxs=original.colStride();
    foreach(z,plane.channels()) {
+    const int pc=plane.chanNo(z);
+    if(pc<0)continue;
+    const int oc=original.chanNo(z);
     const int rgb=z==Chan_Red?0:z==Chan_Green?1:z==Chan_Blue?2:-1;
     for(int y=plane.bounds().y();y<plane.bounds().t();++y)for(int x=plane.bounds().x();x<plane.bounds().r();++x) {
+     const int py=y-plane.bounds().y(),px=x-plane.bounds().x();
      const size_t src=size_t(y-bounds.y())*w+(x-bounds.x());
-     plane.writable()[c*plane.chanStride()+(y-plane.bounds().y())*plane.rowStride()+x-plane.bounds().x()]=
-      rgb>=0 && x>=bounds.x() && x<bounds.r() && y>=bounds.y() && y<bounds.t()?result[src*3+rgb]:original.readable()[c*original.chanStride()+(y-plane.bounds().y())*original.rowStride()+x-plane.bounds().x()];
+     const bool inBounds=rgb>=0 && x>=bounds.x() && x<bounds.r() && y>=bounds.y() && y<bounds.t();
+     float val=inBounds ? cached_result_[src*3+rgb] : (oc>=0 ? original.readable()[oc*ocs+py*ors+px*oxs] : 0.f);
+     plane.writable()[pc*pcs+py*prs+px*pxs]=val;
     }
-    ++c;
    }
   }catch(const std::exception& e){if(!aborted()&&!cancelled())error("Intel OIDN: %s",e.what());}
  }

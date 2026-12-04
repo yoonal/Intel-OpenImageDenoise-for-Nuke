@@ -20,7 +20,11 @@ std::vector<float> denoise(int w, int h, const std::vector<float>& color,
   if(cancelled && cancelled()) throw std::runtime_error("Denoising cancelled");
   if(s.mix==0 && !s.residual) return color;
   auto device=oidn::newDevice(s.device);
-  if(!device) throw std::runtime_error("Requested OIDN device is unavailable");
+  if(!device) {
+    const char* message=nullptr;
+    oidnGetError(nullptr,&message);
+    throw std::runtime_error(message && *message ? message : "Requested OIDN device is unavailable");
+  }
   auto check=[&] { const char* message=nullptr; if(device.getError(message)!=oidn::Error::None)
     throw std::runtime_error(message?message:"OIDN error"); };
   if(device.get<oidn::DeviceType>("type")==oidn::DeviceType::CPU) {
