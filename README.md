@@ -1,4 +1,4 @@
-> Latest: [Windows x64 0.1.6 EXE](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/releases/download/v0.1.6-preview/IntelOIDN-Setup-0.1.6-Win64.exe) includes **Nuke 17.1** built from the supplied 17.1v3 SDK, plus 14.0/14.1/15.0/15.1/15.2/16.0/16.1/17.0. One shared OIDN runtime; no bundled Python or PowerShell. See [coverage evidence](docs/COMPATIBILITY.md). Rendering inside licensed Nuke remains a preview validation step.
+> Latest: [Windows x64 0.1.7 EXE](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/releases/download/v0.1.7-preview/IntelOIDN-Setup-0.1.7-Win64.exe) includes **Nuke 17.1** built from the supplied 17.1v3 SDK, plus 14.0/14.1/15.0/15.1/15.2/16.0/16.1/17.0. One shared OIDN runtime; no bundled Python or PowerShell. See [coverage evidence](docs/COMPATIBILITY.md). Rendering inside licensed Nuke remains a preview validation step.
 
 # Intel OpenImageDenoise for Nuke
 

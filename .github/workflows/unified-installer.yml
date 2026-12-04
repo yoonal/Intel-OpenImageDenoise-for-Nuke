@@ -2,7 +2,7 @@ name: Unified Windows EXE installer
 on:
   push:
     tags:
-      - 'v0.1.6-preview'
+      - 'v0.1.7-preview'
   workflow_dispatch:
     inputs:
       native_run:
@@ -73,7 +73,7 @@ jobs:
           $iconFile = (Resolve-Path installer/app.ico).Path
           $logoFile = (Resolve-Path installer/logo.png).Path
           $payloadFile = (Resolve-Path dist/payload.zip).Path
-          $outputFile = Join-Path (Resolve-Path dist).Path 'IntelOIDN-Setup-0.1.6-Win64.exe'
+          $outputFile = Join-Path (Resolve-Path dist).Path 'IntelOIDN-Setup-0.1.7-Win64.exe'
           $cscArguments = @('/nologo', '/codepage:65001', '/target:winexe', '/platform:x64', '/optimize+', "/win32manifest:$manifestFile", "/win32icon:$iconFile", "/out:$outputFile", "/resource:$payloadFile,IntelOIDN.payload.zip", "/resource:$logoFile,IntelOIDN.logo.png", '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', '/reference:System.Core.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', $sourceFile)
           & $compiler @cscArguments 2>&1 | Tee-Object compiler.log
           $result = $LASTEXITCODE
@@ -87,7 +87,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            $exe = (Resolve-Path dist/IntelOIDN-Setup-0.1.6-Win64.exe).Path
+            $exe = (Resolve-Path dist/IntelOIDN-Setup-0.1.7-Win64.exe).Path
             $nukeUserDir = Join-Path $env:RUNNER_TEMP 'Nuke user test/.nuke'
             New-Item -ItemType Directory $nukeUserDir -Force
             [IO.File]::WriteAllText((Join-Path $nukeUserDir 'init.py'), "# user configuration`n")
@@ -126,7 +126,7 @@ jobs:
       - name: Check GUI opens
         shell: pwsh
         run: |
-          $process = Start-Process (Resolve-Path dist/IntelOIDN-Setup-0.1.6-Win64.exe).Path -PassThru
+          $process = Start-Process (Resolve-Path dist/IntelOIDN-Setup-0.1.7-Win64.exe).Path -PassThru
           try {
             $deadline = [DateTime]::UtcNow.AddSeconds(30)
             do {
@@ -134,7 +134,7 @@ jobs:
               $process.Refresh()
             } while (!$process.HasExited -and $process.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)
             if ($process.HasExited -or $process.MainWindowHandle -eq 0) { throw 'Installer window did not open' }
-            if ($process.MainWindowTitle -notlike '*Setup 0.1.6*') { throw "Unexpected installer window: $($process.MainWindowTitle)" }
+            if ($process.MainWindowTitle -notlike '*Setup 0.1.7*') { throw "Unexpected installer window: $($process.MainWindowTitle)" }
           } catch {
             Write-Output ('::error title=GUI startup::' + $_.Exception.Message)
             $log = Join-Path $env:TEMP 'IntelOIDN-install-error.txt'
@@ -144,13 +144,13 @@ jobs:
       - name: Publish installer preview
         shell: pwsh
         run: |
-          $file = Get-Item dist/IntelOIDN-Setup-0.1.6-Win64.exe
+          $file = Get-Item dist/IntelOIDN-Setup-0.1.7-Win64.exe
           $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
           [IO.File]::WriteAllText($file.FullName + '.sha256', "$hash  $($file.Name)`n")
-          gh release view v0.1.6-preview --repo $env:GITHUB_REPOSITORY 2>$null
+          gh release view v0.1.7-preview --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE) {
-            gh release create v0.1.6-preview --repo $env:GITHUB_REPOSITORY --prerelease --title '0.1.6 preview - compact Windows EXE installer (AMD HIP 6 support)' --notes 'Native Windows x64 installer bundling OpenImageDenoise_device_hip.dll compiled against AMD HIP SDK 6.4.2 (amdhip64_6.dll) so standard AMD Adrenalin drivers work without installing ROCm/HIP SDK. Includes refreshed icon and setup UI.'
+            gh release create v0.1.7-preview --repo $env:GITHUB_REPOSITORY --prerelease --title '0.1.7 preview - compact Windows EXE installer' --notes 'Native Windows x64 installer with AMD HIP 6 support (amdhip64_6.dll), refreshed icon and setup UI, and latest source fixes on main. Note: prebuilt Nuke plugin DLLs are reused from prior native CI runs unless windows-package is re-run.'
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          gh release upload v0.1.6-preview dist/IntelOIDN-Setup-0.1.6-Win64.exe dist/IntelOIDN-Setup-0.1.6-Win64.exe.sha256 --repo $env:GITHUB_REPOSITORY --clobber
+          gh release upload v0.1.7-preview dist/IntelOIDN-Setup-0.1.7-Win64.exe dist/IntelOIDN-Setup-0.1.7-Win64.exe.sha256 --repo $env:GITHUB_REPOSITORY --clobber
           exit $LASTEXITCODE

@@ -54,7 +54,7 @@ def build(sources, output, override_libs=None):
         if not lib_path.is_file():
             raise ValueError('Missing override library: ' + str(lib_path))
         files['lib/' + lib_path.name] = lib_path.read_bytes()
-    metadata = dict(version='0.1.6', oidn='2.5.1', system='Windows', arch='x86_64',
+    metadata = dict(version='0.1.7', oidn='2.5.1', system='Windows', arch='x86_64',
                     supported_nuke=sorted(versions), sources=origins,
                     files={name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
     output = Path(output)
