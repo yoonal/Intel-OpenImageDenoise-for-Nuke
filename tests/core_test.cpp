@@ -35,6 +35,30 @@ int main() {
  rejects([&]{ion::denoise(32,32,image,{}, {},s,[]{return true;});});
  image[0]=std::numeric_limits<float>::quiet_NaN();
  rejects([&]{ion::denoise(32,32,image,{}, {},s);});
+ {
+  ion::TemporalSettings ts; ts.radius=1; ts.strength=1.f; ts.threshold=0.15f; ts.searchRadius=2;
+  std::vector<float> f0(32*32*3,.5f),f1(32*32*3,.5f),f2(32*32*3,.5f);
+  for(size_t i=0;i<f0.size();++i) {
+   f0[i]+=((i%3)==0?0.06f:-0.03f);
+   f1[i]+=((i%3)==1?0.06f:-0.03f);
+   f2[i]+=((i%3)==2?0.06f:-0.03f);
+  }
+  auto tOut=ion::temporalStabilize(32,32,{&f0,&f1,&f2},1,ts);
+  double tBefore=0,tAfter=0;
+  for(size_t i=0;i<f1.size();++i){tBefore+=std::pow(f1[i]-.5f,2);tAfter+=std::pow(tOut[i]-.5f,2);}
+  require(tAfter<tBefore*0.3,"temporal noise reduction"); ++checks;
+  // Moving bright object should not ghost onto background.
+  std::vector<float> m0(32*32*3,.1f),m1(32*32*3,.1f),m2(32*32*3,.1f);
+  for(int y=12;y<16;++y)for(int x=4;x<8;++x)for(int c=0;c<3;++c)m0[(y*32+x)*3+c]=5.f;
+  for(int y=12;y<16;++y)for(int x=16;x<20;++x)for(int c=0;c<3;++c)m1[(y*32+x)*3+c]=5.f;
+  for(int y=12;y<16;++y)for(int x=24;x<28;++x)for(int c=0;c<3;++c)m2[(y*32+x)*3+c]=5.f;
+  auto mOut=ion::temporalStabilize(32,32,{&m0,&m1,&m2},1,ts);
+  require(std::abs(mOut[(14*32+6)*3]-0.1f)<0.05f,"temporal anti-ghosting"); ++checks;
+  ts.radius=0;
+  require(ion::temporalStabilize(32,32,{&f0,&f1,&f2},1,ts)==f1,"temporal radius=0 bypass"); ++checks;
+  ts.radius=1;
+  rejects([&]{ion::temporalStabilize(32,32,{&f0,&f1,&f2},1,ts,[]{return true;});});
+ }
  std::cout<<checks<<" scenarios passed\n";
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

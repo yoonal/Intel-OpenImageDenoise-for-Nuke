@@ -4,6 +4,94 @@
 #include <limits>
 #include <algorithm>
 namespace ion {
+std::vector<float> temporalStabilize(int w, int h,
+ const std::vector<const std::vector<float>*>& frames, int centerIndex,
+ const TemporalSettings& ts, std::function<bool()> cancelled) {
+  if(w<=0 || h<=0 || size_t(w)>std::numeric_limits<size_t>::max()/size_t(h)/3)
+    throw std::invalid_argument("Invalid image dimensions");
+  if(centerIndex<0 || size_t(centerIndex)>=frames.size() || !frames[centerIndex])
+    throw std::invalid_argument("Invalid center frame");
+  const size_t count=size_t(w)*size_t(h)*3;
+  if(frames[centerIndex]->size()!=count)
+    throw std::invalid_argument("Center frame has mismatched RGB dimensions");
+  if(ts.radius<0 || ts.strength<0.f || ts.strength>1.f || !std::isfinite(ts.strength) ||
+     ts.threshold<0.f || !std::isfinite(ts.threshold) || ts.searchRadius<0)
+    throw std::invalid_argument("Invalid temporal settings");
+  if(cancelled && cancelled()) throw std::runtime_error("Denoising cancelled");
+  const auto& center=*frames[centerIndex];
+  if(ts.radius==0 || ts.strength==0.f || frames.size()<=1) return center;
+
+  std::vector<const std::vector<float>*> neighbors;
+  for(size_t f=0;f<frames.size();++f) {
+    if(int(f)==centerIndex || !frames[f] || frames[f]->size()!=count) continue;
+    neighbors.push_back(frames[f]);
+  }
+  if(neighbors.empty()) return center;
+
+  auto tonemap=[](float v) {
+    if(!std::isfinite(v)) return 0.f;
+    return v/(1.f+std::fabs(v));
+  };
+  std::vector<float> centerTm(count);
+  for(size_t i=0;i<count;++i) centerTm[i]=tonemap(center[i]);
+  std::vector<std::vector<float>> neighborTm(neighbors.size(),std::vector<float>(count));
+  for(size_t f=0;f<neighbors.size();++f)
+    for(size_t i=0;i<count;++i) neighborTm[f][i]=tonemap((*neighbors[f])[i]);
+
+  const int sr=std::min(ts.searchRadius,4);
+  const float hParam=std::max(ts.threshold,1e-4f);
+  const float invH2=1.f/(hParam*hParam);
+  const float cutoff=4.f*hParam*hParam;
+
+  std::vector<float> result(count);
+  for(int y=0;y<h;++y) {
+    if(cancelled && cancelled()) throw std::runtime_error("Denoising cancelled");
+    for(int x=0;x<w;++x) {
+      const size_t cIdx=(size_t(y)*w+x)*3;
+      float sum[3]={center[cIdx],center[cIdx+1],center[cIdx+2]};
+      float wSum=1.f;
+      for(size_t f=0;f<neighbors.size();++f) {
+        float bestDist=std::numeric_limits<float>::max();
+        int bestX=x,bestY=y;
+        for(int dy=-sr;dy<=sr;++dy) {
+          const int ny=std::clamp(y+dy,0,h-1);
+          for(int dx=-sr;dx<=sr;++dx) {
+            const int nx=std::clamp(x+dx,0,w-1);
+            float ssd=0.f;
+            int samples=0;
+            for(int py=-1;py<=1;++py) {
+              const int cy=y+py,qy=ny+py;
+              if(cy<0||cy>=h||qy<0||qy>=h) continue;
+              for(int px=-1;px<=1;++px) {
+                const int cx=x+px,qx=nx+px;
+                if(cx<0||cx>=w||qx<0||qx>=w) continue;
+                const size_t ci=(size_t(cy)*w+cx)*3,qi=(size_t(qy)*w+qx)*3;
+                for(int c=0;c<3;++c) {
+                  const float d=centerTm[ci+c]-neighborTm[f][qi+c];
+                  ssd+=d*d;
+                }
+                ++samples;
+              }
+            }
+            const float mse=samples>0 ? ssd/float(samples*3) : 0.f;
+            if(mse<bestDist) { bestDist=mse; bestX=nx; bestY=ny; }
+          }
+        }
+        if(bestDist<=cutoff) {
+          const float wgt=std::exp(-bestDist*invH2);
+          const size_t nIdx=(size_t(bestY)*w+bestX)*3;
+          for(int c=0;c<3;++c) sum[c]+=wgt*(*neighbors[f])[nIdx+c];
+          wSum+=wgt;
+        }
+      }
+      for(int c=0;c<3;++c) {
+        const float avg=sum[c]/wSum;
+        result[cIdx+c]=center[cIdx+c]+ts.strength*(avg-center[cIdx+c]);
+      }
+    }
+  }
+  return result;
+}
 std::vector<float> denoise(int w, int h, const std::vector<float>& color,
  const std::vector<float>& albedo, const std::vector<float>& normal,
  const Settings& s, std::function<bool()> cancelled) {
