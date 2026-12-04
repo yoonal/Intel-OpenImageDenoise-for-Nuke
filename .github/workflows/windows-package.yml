@@ -1,0 +1,71 @@
+name: Windows Nuke package
+on:
+  workflow_dispatch:
+    inputs:
+      nuke:
+        type: choice
+        description: Nuke target
+        options: ['15.1', '17.0']
+        default: '15.1'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Obtain official SDK files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '${{ inputs.nuke }}'
+          $patch = if ($version -eq '15.1') { '15.1v7' } else { '17.0v1' }
+          $url = "https://thefoundry.s3.amazonaws.com/products/nuke/releases/$patch/Nuke$patch-win-x86_64.zip"
+          curl.exe --fail --location --retry 2 $url -o nuke.zip
+          if ($LASTEXITCODE) { throw "Official Nuke download unavailable: $url" }
+          7z x nuke.zip -onuke-installer
+          if ($LASTEXITCODE) { throw 'ZIP extraction failed' }
+          $msi = Get-ChildItem nuke-installer -Recurse -Filter *.msi | Select-Object -First 1
+          if (!$msi) { throw 'Official MSI missing' }
+          $target = Join-Path $env:RUNNER_TEMP 'nuke-sdk'
+          $proc = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$target`"", '/l*v', "$env:RUNNER_TEMP\nuke-extract.log")
+          if ($proc.ExitCode -notin @(0,3010)) { throw "SDK extraction failed: $($proc.ExitCode)" }
+          $header = Get-ChildItem $target -Recurse -Filter PlanarIop.h | Where-Object { $_.Directory.Name -eq 'DDImage' } | Select-Object -First 1
+          if (!$header) { throw 'NDK headers not found in official installer' }
+          $root = $header.Directory.Parent.Parent.FullName
+          "NUKE_ROOT=$root" >> $env:GITHUB_ENV
+          "NUKE_PATCH=$patch" >> $env:GITHUB_ENV
+      - name: Obtain OIDN 2.5.1
+        shell: pwsh
+        run: |
+          curl.exe --fail --location --retry 2 https://github.com/RenderKit/oidn/releases/download/v2.5.1/oidn-2.5.1.x64.windows.zip -o oidn.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          7z x oidn.zip -odeps
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "OIDN_ROOT=$((Resolve-Path deps/oidn-2.5.1.x64.windows).Path)" >> $env:GITHUB_ENV
+      - name: Compile plugin and run core tests
+        shell: pwsh
+        run: |
+          cmake -S . -B build "-DNUKE_ROOT=$env:NUKE_ROOT" "-DCMAKE_PREFIX_PATH=$env:OIDN_ROOT" -DION_BUILD_NUKE=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PATH = "$env:OIDN_ROOT\bin;" + $env:PATH
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          exit $LASTEXITCODE
+      - name: Bundle compiled plugin
+        shell: pwsh
+        run: |
+          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --oidn "$env:OIDN_ROOT" --nuke '${{ inputs.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-0.1.0-Nuke${{ inputs.nuke }}-Windows-x86_64'
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IntelOIDN-Nuke${{ inputs.nuke }}-Windows
+          path: dist/*.zip
+          if-no-files-found: error
