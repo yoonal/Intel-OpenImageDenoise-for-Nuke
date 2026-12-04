@@ -158,21 +158,42 @@ static class Setup {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 using (Form form = new Form()) {
-                    form.Text = "Intel OIDN for Nuke - Setup 0.1.4";
-                    form.ClientSize = new Size(610, 325);
+                    form.Text = "Intel OIDN for Nuke - Setup 0.1.5";
+                    form.ClientSize = new Size(600, 336);
                     form.FormBorderStyle = FormBorderStyle.FixedDialog;
                     form.MaximizeBox = false;
                     form.StartPosition = FormStartPosition.CenterScreen;
-                    Label title = new Label { Left = 22, Top = 20, Width = 560, Height = 32, Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 15), Text = "Intel Open Image Denoise for Nuke" };
-                    Label detail = new Label { Left = 24, Top = 63, Width = 555, Height = 42, Text = "Windows x64 | OIDN 2.5.1 | Nuke " + payload.Versions + "\nShared runtime. No extra Python or administrator access required." };
-                    Label label = new Label { Left = 24, Top = 113, Width = 550, Text = "Nuke user configuration folder" };
-                    TextBox folder = new TextBox { Left = 24, Top = 138, Width = 455, Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuke") };
-                    Button browse = new Button { Left = 489, Top = 136, Width = 94, Text = "Browse..." };
-                    ProgressBar progress = new ProgressBar { Left = 24, Top = 175, Width = 559, Height = 18, Minimum = 0, Maximum = 100, Value = 0, Style = ProgressBarStyle.Continuous };
-                    Label status = new Label { Left = 24, Top = 202, Width = 559, Height = 45, Text = "Close Nuke before installation. Your existing settings will be preserved." };
-                    Button install = new Button { Left = 370, Top = 270, Width = 103, Height = 30, Text = "Install" };
-                    Button close = new Button { Left = 483, Top = 270, Width = 100, Height = 30, Text = "Close" };
+                    form.BackColor = Color.FromArgb(248, 250, 252);
+                    form.Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+                    try { form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+                    Panel header = new Panel { Left = 0, Top = 0, Width = 600, Height = 86, BackColor = Color.White };
+                    Panel headerLine = new Panel { Left = 0, Top = 86, Width = 600, Height = 1, BackColor = Color.FromArgb(224, 229, 236) };
+                    PictureBox logo = new PictureBox { Left = 22, Top = 16, Width = 54, Height = 54, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
+                    using (Stream logoStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("IntelOIDN.logo.png")) {
+                        if (logoStream != null) logo.Image = Image.FromStream(logoStream);
+                    }
+                    Label title = new Label { Left = 90, Top = 18, Width = 486, Height = 28, Font = new Font("Segoe UI", 13.5f, FontStyle.Bold), ForeColor = Color.FromArgb(20, 28, 40), Text = "Intel Open Image Denoise for Nuke" };
+                    Label detail = new Label { Left = 92, Top = 48, Width = 484, Height = 22, Font = new Font("Segoe UI", 9f), ForeColor = Color.FromArgb(90, 102, 118), Text = "Windows x64  |  OIDN 2.5.1  |  Nuke " + payload.Versions };
+                    header.Controls.AddRange(new Control[] { logo, title, detail });
+
+                    Label label = new Label { Left = 24, Top = 104, Width = 552, Height = 20, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), ForeColor = Color.FromArgb(35, 45, 60), Text = "Nuke user configuration folder" };
+                    TextBox folder = new TextBox { Left = 24, Top = 130, Width = 446, Height = 26, Font = new Font("Segoe UI", 9.5f), Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuke") };
+                    Button browse = new Button { Left = 480, Top = 128, Width = 96, Height = 28, FlatStyle = FlatStyle.System, Text = "Browse..." };
+                    Label note = new Label { Left = 24, Top = 164, Width = 552, Height = 20, Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(100, 112, 128), Text = "Close Nuke before installing. Existing init.py and previous versions are backed up automatically." };
+
+                    ProgressBar progress = new ProgressBar { Left = 24, Top = 196, Width = 552, Height = 16, Minimum = 0, Maximum = 100, Value = 0, Style = ProgressBarStyle.Continuous, Visible = false };
+                    Label status = new Label { Left = 24, Top = 220, Width = 552, Height = 40, Font = new Font("Segoe UI", 9f), ForeColor = Color.FromArgb(95, 105, 120), Text = "Ready to install." };
+
+                    Panel footerLine = new Panel { Left = 0, Top = 278, Width = 600, Height = 1, BackColor = Color.FromArgb(224, 229, 236) };
+                    Panel footer = new Panel { Left = 0, Top = 279, Width = 600, Height = 57, BackColor = Color.FromArgb(241, 244, 248) };
+                    Button install = new Button { Left = 368, Top = 13, Width = 100, Height = 31, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0, 102, 204), ForeColor = Color.White, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Text = "Install" };
+                    install.FlatAppearance.BorderSize = 0;
+                    Button close = new Button { Left = 478, Top = 13, Width = 98, Height = 31, FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.FromArgb(40, 50, 65), Text = "Close" };
+                    close.FlatAppearance.BorderColor = Color.FromArgb(200, 208, 218);
+                    footer.Controls.AddRange(new Control[] { install, close });
                     form.AcceptButton = install;
+
                     bool busy = false;
                     browse.Click += delegate { using (FolderBrowserDialog dialog = new FolderBrowserDialog()) { dialog.SelectedPath = folder.Text; if (dialog.ShowDialog(form) == DialogResult.OK) folder.Text = dialog.SelectedPath; } };
                     close.Click += delegate { form.Close(); };
@@ -181,10 +202,11 @@ static class Setup {
                         string target = folder.Text;
                         if (string.IsNullOrWhiteSpace(target)) { MessageBox.Show(form, "Choose a configuration folder."); return; }
                         busy = true; install.Enabled = browse.Enabled = close.Enabled = folder.Enabled = false;
+                        progress.Visible = true;
                         progress.Style = ProgressBarStyle.Marquee;
-                        progress.MarqueeAnimationSpeed = 30;
-                        status.ForeColor = SystemColors.ControlText;
-                        status.Font = form.Font;
+                        progress.MarqueeAnimationSpeed = 28;
+                        status.ForeColor = Color.FromArgb(45, 55, 70);
+                        status.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
                         status.Text = "Installing plugin files and updating init.py...";
                         ThreadPool.QueueUserWorkItem(delegate {
                             string message; bool success;
@@ -194,25 +216,27 @@ static class Setup {
                                 busy = false;
                                 install.Enabled = browse.Enabled = close.Enabled = folder.Enabled = true;
                                 progress.Style = ProgressBarStyle.Continuous;
-                                progress.Value = success ? 100 : 0;
                                 if (success) {
+                                    progress.Value = 100;
                                     status.ForeColor = Color.FromArgb(16, 124, 16);
-                                    status.Font = new Font(form.Font, FontStyle.Bold);
+                                    status.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
                                     status.Text = message;
                                     install.Text = "Reinstall";
                                     close.Text = "Finish";
                                     form.AcceptButton = close;
                                     MessageBox.Show(form, "Installation complete!\n\nInstalled Nuke versions: " + payload.Versions + "\nTarget folder: " + target + "\n\nRestart Nuke, then use Filter > Intel OIDN Denoise.", "Intel OIDN for Nuke - Installed", MessageBoxButtons.OK, MessageBoxIcon.Information);
                                 } else {
+                                    progress.Visible = false;
+                                    progress.Value = 0;
                                     status.ForeColor = Color.FromArgb(180, 32, 32);
-                                    status.Font = form.Font;
+                                    status.Font = new Font("Segoe UI", 9f, FontStyle.Regular);
                                     status.Text = "Installation failed: " + message;
                                     MessageBox.Show(form, message, "Installation failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                                 }
                             }));
                         });
                     };
-                    form.Controls.AddRange(new Control[] { title, detail, label, folder, browse, progress, status, install, close });
+                    form.Controls.AddRange(new Control[] { header, headerLine, label, folder, browse, note, progress, status, footerLine, footer });
                     Application.Run(form);
                 }
             }
