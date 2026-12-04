@@ -72,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          git clone --depth 1 --branch v2.5.1 --recursive https://github.com/RenderKit/oidn.git oidn-src 2>&1 | Tee-Object -FilePath clone.log
+          git clone -c core.longpaths=true --depth 1 --branch v2.5.1 --recursive https://github.com/RenderKit/oidn.git C:\oidn-src 2>&1 | Tee-Object -FilePath clone.log
           if ($LASTEXITCODE) {
             $tail = ((Get-Content clone.log -Tail 20) -join '%0A')
             Write-Output "::error title=OIDN clone::$tail"
@@ -88,9 +88,9 @@ jobs:
           $lines = @(
             "call `"$env:VS_PATH\VC\Auxiliary\Build\vcvars64.bat`"",
             "set `"PATH=$ninjaDir;$cmakeDir;$env:HIP_PATH\bin;%PATH%`"",
-            "cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DOIDN_DEVICE_CPU=OFF -DOIDN_DEVICE_SYCL=OFF -DOIDN_DEVICE_CUDA=OFF -DOIDN_DEVICE_HIP=ON -DOIDN_APPS=OFF -S oidn-src -B oidn-build",
+            "cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DOIDN_DEVICE_CPU=OFF -DOIDN_DEVICE_SYCL=OFF -DOIDN_DEVICE_CUDA=OFF -DOIDN_DEVICE_HIP=ON -DOIDN_APPS=OFF -S C:\\oidn-src -B C:\\oidn-build",
             "if errorlevel 1 exit /b %errorlevel%",
-            "cmake --build oidn-build --target OpenImageDenoise_device_hip --parallel 4"
+            "cmake --build C:\\oidn-build --target OpenImageDenoise_device_hip --parallel 4"
           )
           $cmdPath = Join-Path $env:RUNNER_TEMP 'build-hip.cmd'
           [IO.File]::WriteAllLines($cmdPath, $lines)
@@ -106,7 +106,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            $dll = Get-ChildItem oidn-build -Recurse -Filter OpenImageDenoise_device_hip.dll | Select-Object -First 1
+            $dll = Get-ChildItem C:\oidn-build -Recurse -Filter OpenImageDenoise_device_hip.dll | Select-Object -First 1
             if (!$dll) { throw 'OpenImageDenoise_device_hip.dll not found in build output' }
             cmd /c "call `"$env:VS_PATH\VC\Auxiliary\Build\vcvars64.bat`" >nul && dumpbin /dependents `"$($dll.FullName)`""
             New-Item -ItemType Directory dist -Force | Out-Null
