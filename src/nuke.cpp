@@ -8,12 +8,13 @@
 #include <cctype>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 using namespace DD::Image;
 namespace {
 const char* qualities[]={"Fast preview","Balanced","High quality",nullptr};
-const char* aovModes[]={"Beauty (RGB) only","Selected layer","Arnold + Karma AOVs (auto)","All color layers (exclude utility)",nullptr};
+const char* aovModes[]={"Beauty (RGB) only","Selected AOV(s)","Arnold + Karma AOVs (auto)","All color layers (exclude utility)",nullptr};
 const char* devices[]={"Auto","CPU","Intel GPU (SYCL)","NVIDIA GPU (CUDA)","AMD GPU (HIP)","Apple GPU (Metal)",nullptr};
 const char* guidance[]={"Prefilter noisy guides","Guides already clean","Use guides directly",nullptr};
 class IntelOIDN : public PlanarIop {
@@ -21,7 +22,8 @@ class IntelOIDN : public PlanarIop {
  int temporal_radius_=0,temporal_search_=2;
  bool hdr_=true,residual_=false,auto_guides_=true;
  double mix_=1.,temporal_strength_=0.75,temporal_threshold_=0.15;
- ChannelSet target_channels_=Mask_RGB,albedo_channels_=Mask_None,normal_channels_=Mask_None;
+ ChannelSet albedo_channels_=Mask_None,normal_channels_=Mask_None;
+ std::string aov_list_="rgba";
  std::mutex mutex_;
  Hash cached_hash_;
  Box cached_bounds_;
@@ -39,9 +41,11 @@ public:
  void knobs(Knob_Callback f) {
   Divider(f,"Denoise");
   Enumeration_knob(f,&aov_mode_,aovModes,"aov_mode","Denoise layers");
-  Tooltip(f,"Beauty only, a single selected layer, or automatic multi-pass Arnold & Karma AOVs (reusing albedo/normal guides).");
-  Input_ChannelSet_knob(f,&target_channels_,0,"target_layer","Target layer");
-  Tooltip(f,"Used when Denoise layers is set to Selected layer.");
+  Tooltip(f,"Beauty only, custom multi-select AOV(s), automatic Arnold & Karma AOVs, or all color layers.");
+  String_knob(f,&aov_list_,"aov_list","AOV(s)");
+  Tooltip(f,"Comma-separated layer names for Selected AOV(s) mode (e.g. rgba, diffuse_indirect, specular_indirect). Utility/data layers are skipped.");
+  PyScript_knob(f,"import nuke; _fn = getattr(nuke, '_intel_oidn_pick_aovs', None); _fn(nuke.thisNode()) if _fn else nuke.message('IntelOIDN menu helper not loaded.')","pick_aovs","Select AOV(s)...");
+  ClearFlags(f,Knob::STARTLINE);
   Enumeration_knob(f,&quality_,qualities,"quality","Quality");
   Bool_knob(f,&hdr_,"hdr","HDR / scene linear");
   Double_knob(f,&mix_,"mix","Denoise mix"); SetRange(f,0,1);
@@ -101,8 +105,7 @@ public:
   if(!input(0))return;
   input0().request(box,channels,count);
   ChannelSet requested(channels); requested += Mask_RGB;
-  if(aov_mode_==1) requested += target_channels_;
-  if(auto_guides_ || aov_mode_>=2) requested += input0().channels();
+  if(auto_guides_ || aov_mode_>=1) requested += input0().channels();
   else { requested += albedo_channels_; requested += normal_channels_; }
   for(int k=0;k<split_input(0);++k) {
    if(Iop* in=dynamic_cast<Iop*>(Op::input(0,k))) in->request(in->info().format(),k==0?requested:(channels+requested),count);
@@ -164,8 +167,7 @@ public:
   }
   h.append(bounds.x()); h.append(bounds.y()); h.append(bounds.r()); h.append(bounds.t());
   h.append(aov_mode_);
-  foreach(z,target_channels_) h.append(int(z));
-  h.append(-1);
+  h.append(aov_list_);
   h.append(quality_); h.append(device_); h.append(guidance_);
   h.append(threads_); h.append(memory_); h.append(hdr_); h.append(residual_); h.append(mix_);
   h.append(auto_guides_);
@@ -248,9 +250,18 @@ public:
     std::vector<ChannelSet> targets;
     if(aov_mode_==0) {
      targets.push_back(Mask_RGB);
-    } else if(aov_mode_==1) {
-     targets.push_back(target_channels_.empty() ? ChannelSet(Mask_RGB) : target_channels_);
     } else {
+     std::set<std::string> wanted;
+     if(aov_mode_==1) {
+      std::string tok;
+      for(char ch : aov_list_) {
+       if(ch==','||ch==';'||ch==' '||ch=='\t'||ch=='\n'||ch=='\r') {
+        if(!tok.empty()) { wanted.insert(toLower(tok.c_str())); tok.clear(); }
+       } else tok.push_back(ch);
+      }
+      if(!tok.empty()) wanted.insert(toLower(tok.c_str()));
+      if(wanted.count("rgb")) wanted.insert("rgba");
+     }
      std::unordered_map<std::string,ChannelSet> byLayer;
      std::vector<std::string> order;
      foreach(z,beautyIn->channels()) {
@@ -263,8 +274,9 @@ public:
       const ChannelSet& cs=byLayer[lname];
       if(cs.size()<3) continue;
       const std::string lower=toLower(lname.c_str());
+      if(isUtilityLayer(lower)) continue;
+      if(aov_mode_==1 && !wanted.count(lower)) continue;
       if(aov_mode_==2 && !isArnoldOrKarmaAov(lower)) continue;
-      if(aov_mode_==3 && isUtilityLayer(lower)) continue;
       targets.push_back(cs);
      }
      if(targets.empty()) targets.push_back(Mask_RGB);
