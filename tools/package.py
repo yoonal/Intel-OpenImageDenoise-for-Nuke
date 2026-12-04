@@ -9,7 +9,7 @@ import shutil
 import tempfile
 
 
-def bundle(binary, oidn, nuke, system, arch, output, installer=None):
+def bundle(binary, oidn, nuke, system, arch, output):
     binary, oidn, output = Path(binary), Path(oidn), Path(output)
     if nuke not in {'15.1', '17.0'} or not re.fullmatch(r'[0-9]+\.[0-9]+', nuke):
         raise ValueError('Supported packaging targets: Nuke 15.1 and 17.0')
@@ -29,10 +29,9 @@ def bundle(binary, oidn, nuke, system, arch, output, installer=None):
         shutil.copy2(repo / 'python/menu.py', stage / 'menu.py')
         shutil.copy2(repo / 'python/init.py', stage / 'init.py')
         shutil.copy2(repo / 'tools/install.py', stage / 'install.py')
-        if installer is not None:
-            shutil.copy2(installer, stage / 'Install-IntelOIDN.exe')
         if system == 'Windows':
             shutil.copy2(repo / 'tools/Install-Windows.cmd', stage / 'Install-Windows.cmd')
+            shutil.copy2(repo / 'tools/Install-Windows.ps1', stage / 'Install-Windows.ps1')
         shutil.copy2(repo / 'LICENSE', stage / 'LICENSE')
         if not (oidn / 'doc').is_dir():
             raise ValueError('Official OIDN documentation/licenses missing')
@@ -54,6 +53,5 @@ if __name__ == '__main__':
     p.add_argument('--system', choices=['Linux', 'Windows', 'Darwin'], required=True)
     p.add_argument('--arch', choices=['x86_64', 'arm64'], required=True)
     p.add_argument('--output', required=True)
-    p.add_argument('--installer', help='Standalone Windows installer executable')
     a = p.parse_args()
-    print(bundle(a.binary, a.oidn, a.nuke, a.system, a.arch, a.output, a.installer))
+    print(bundle(a.binary, a.oidn, a.nuke, a.system, a.arch, a.output))

@@ -67,7 +67,7 @@ accidental corruption, not publisher authenticity; sign production releases.
 
 ## Installation (when validated release packages are available)
 
-Extract the matching release ZIP. On Windows, double-click `Install-Windows.cmd` (requires Python 3.9+).
+Extract the matching release ZIP. On Windows, double-click `Install-Windows.cmd`. It uses the installed Nuke's own Python, with no bundled or system Python requirement. If PowerShell or terminal licensing is restricted, use the [Nuke Script Editor installation](docs/WINDOWS.md).
 Alternatively, from its `IntelOIDN` directory run:
 
 ```sh

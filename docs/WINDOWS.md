@@ -22,7 +22,7 @@ result is currently available. The Linux compiler cannot validate Windows ABI.
    `py install.py --nuke-version 15.1` using Python 3.9+. For Nuke 17.0 use `py install.py --nuke-version 17.0`.
 3. Restart Nuke and select Filter > Intel OIDN Denoise.
 
-The package includes a double-click Install-Windows.cmd launcher; it invokes the Python installer and retains the console result. This is not a graphical setup wizard. It will
+The package includes a double-click Install-Windows.cmd launcher; it finds the matching installed Nuke and runs install.py with Nuke's own Python in terminal mode. No Python runtime is bundled and no system Python is required. An existing usable Nuke installation/license is required. For custom Nuke locations it opens a file chooser. This is not a graphical setup wizard. It will
 bundle dependencies and avoid requiring user-side compilation. Windows DLL search
 uses a retained `os.add_dll_directory` handle in the package init.py rather than
 global PATH modifications. Test this inside Nuke before release.
@@ -47,3 +47,12 @@ From the matching Visual Studio developer PowerShell:
 After real Nuke integration validation, package with tools/package.py using the
 compiled build-windows-<version>/Release/IntelOIDNDenoise.dll. Do not mix binaries
 between Nuke versions. The public core CI does not build the proprietary adapter.
+
+If terminal licensing is unavailable, install from the matching Nuke GUI Script Editor:
+
+```python
+import runpy
+runpy.run_path(r"C:/path/to/extracted/IntelOIDN/install.py", run_name="__main__")
+```
+
+This uses only Nuke's Python standard library; it checks the running Nuke version before writing files. Restart Nuke after installation. PowerShell execution policies are respected; use the Script Editor route if script execution is restricted.

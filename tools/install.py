@@ -9,7 +9,6 @@ import platform
 import re
 import shutil
 import tempfile
-import sys
 
 
 def install(package, nuke_home, nuke_version, system=None, machine=None):
@@ -98,12 +97,20 @@ def install(package, nuke_home, nuke_version, system=None, machine=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--package', type=Path, default=(Path(sys.executable) if getattr(sys, 'frozen', False) else Path(__file__)).resolve().parent)
+    parser.add_argument('--package', type=Path, default=Path(__file__).resolve().parent)
     parser.add_argument('--nuke-home', type=Path, default=Path.home() / '.nuke')
     parser.add_argument('--nuke-version', help='Exact major.minor, e.g. 15.1')
-    args = parser.parse_args()
+    try:
+        import nuke
+    except ImportError:
+        nuke = None
+    args = parser.parse_args([] if nuke is not None and nuke.GUI else None)
     try:
         version = args.nuke_version or json.loads((args.package / 'manifest.json').read_text())['nuke']
+        if nuke is not None:
+            actual = '%d.%d' % (nuke.NUKE_VERSION_MAJOR, nuke.NUKE_VERSION_MINOR)
+            if actual != version:
+                raise ValueError('This package requires Nuke ' + version + ', running ' + actual)
         print('Installed:', install(args.package, args.nuke_home, version))
         print('Restart Nuke, then select Filter > Intel OIDN Denoise.')
     except Exception as exc:
