@@ -22,7 +22,7 @@ std::vector<float> denoise(int w, int h, const std::vector<float>& color,
   auto device=oidn::newDevice(s.device);
   if(!device) {
     const char* message=nullptr;
-    oidnGetError(nullptr,&message);
+    oidn::getError(message);
     throw std::runtime_error(message && *message ? message : "Requested OIDN device is unavailable");
   }
   auto check=[&] { const char* message=nullptr; if(device.getError(message)!=oidn::Error::None)
