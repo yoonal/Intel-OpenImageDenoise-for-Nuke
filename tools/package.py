@@ -29,6 +29,9 @@ def bundle(binary, oidn, nuke, system, arch, output):
         shutil.copytree(runtime, stage / 'lib', symlinks=False)
         shutil.copy2(repo / 'python/menu.py', stage / 'menu.py')
         shutil.copy2(repo / 'python/init.py', stage / 'init.py')
+        icon = repo / 'python/IntelOIDN.png'
+        if icon.is_file():
+            shutil.copy2(icon, stage / 'IntelOIDN.png')
         shutil.copy2(repo / 'tools/install.py', stage / 'install.py')
         if system == 'Windows':
             shutil.copy2(repo / 'tools/Install-Windows.cmd', stage / 'Install-Windows.cmd')

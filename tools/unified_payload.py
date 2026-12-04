@@ -8,6 +8,10 @@ import zipfile
 
 
 def build(sources, output, override_libs=None):
+    repo = Path(__file__).resolve().parents[1]
+    icon_file = repo / 'python/IntelOIDN.png'
+    menu_bytes = (repo / 'python/menu.py').read_bytes()
+    icon_bytes = icon_file.read_bytes() if icon_file.is_file() else None
     files, versions, origins = {}, [], {}
     for source in sources:
         source = Path(source)
@@ -29,7 +33,9 @@ def build(sources, output, override_libs=None):
             if binary[:2] != b'MZ' or binary[offset:offset+4] != b'PE\0\0' or struct.unpack_from('<H', binary, offset+4)[0] != 0x8664:
                 raise ValueError('Expected real Windows AMD64 plugin')
             files['plugins/' + version + '/IntelOIDNDenoise.dll'] = binary
-            files['plugins/' + version + '/menu.py'] = archive.read('IntelOIDN/menu.py')
+            files['plugins/' + version + '/menu.py'] = menu_bytes
+            if icon_bytes is not None:
+                files['plugins/' + version + '/IntelOIDN.png'] = icon_bytes
             files['plugins/' + version + '/init.py'] = (
                 'import os\n'
                 'if os.name == "nt":\n'
