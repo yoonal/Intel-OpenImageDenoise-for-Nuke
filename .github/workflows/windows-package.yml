@@ -5,12 +5,33 @@ on:
       nuke:
         type: choice
         description: Nuke target
-        options: ['15.1', '17.0', '17.1']
+        options: ['expand', '14.0', '14.1', '15.0', '15.1', '15.2', '16.0', '16.1', '17.0', '17.1']
         default: '15.1'
 permissions:
   contents: read
 jobs:
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.select.outputs.versions }}
+    steps:
+      - id: select
+        env:
+          REQUESTED: ${{ inputs.nuke }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          versions = ['14.0','14.1','15.0','15.2','16.0','16.1'] if os.environ['REQUESTED'] == 'expand' else [os.environ['REQUESTED']]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write('versions=' + json.dumps(versions) + '\n')
+          PY
   package:
+    needs: targets
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        nuke: ${{ fromJSON(needs.targets.outputs.versions) }}
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -23,8 +44,10 @@ jobs:
         run: |
           try {
             $ErrorActionPreference = 'Stop'
-            $version = '${{ inputs.nuke }}'
-            $patch = @{ '15.1'='15.1v7'; '17.0'='17.0v1'; '17.1'='17.1v3' }[$version]
+            $version = '${{ matrix.nuke }}'
+            $catalog = Get-Content config/nuke-targets.json -Raw | ConvertFrom-Json
+            $patch = $catalog.$version
+            if (!$patch) { throw 'Unknown SDK target' }
             $url = "https://thefoundry.s3.amazonaws.com/products/nuke/releases/$patch/Nuke$patch-win-x86_64.zip"
             curl.exe --fail --location --connect-timeout 30 --max-time 900 --retry 2 $url -o nuke.zip
             if ($LASTEXITCODE) { throw "Official Nuke download unavailable: $url" }
@@ -40,8 +63,8 @@ jobs:
             $header = Get-ChildItem $target -Recurse -Filter PlanarIop.h | Where-Object { $_.Directory.Name -eq 'DDImage' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
             if (!$header) { throw 'NDK headers not found in official installer' }
             $buildHeader = Get-ChildItem $target -Recurse -Filter fnBuild.h | Where-Object { $_.Directory.Name -eq 'Build' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
-            if (!$buildHeader) { throw 'Foundry Build headers missing' }
-            "NUKE_BUILD_INCLUDE=$($buildHeader.Directory.Parent.FullName)" >> $env:GITHUB_ENV
+            $buildInclude = if ($buildHeader) { $buildHeader.Directory.Parent.FullName } else { $header.Directory.Parent.FullName }
+            "NUKE_BUILD_INCLUDE=$buildInclude" >> $env:GITHUB_ENV
             $library = Get-ChildItem $target -Recurse -Filter DDImage.lib | Select-Object -First 1
             if (!$library) { $library = Get-ChildItem $target -Recurse -Filter libDDImage.lib | Select-Object -First 1 }
             if (!$library) { throw 'DDImage import library missing in official installation' }
@@ -92,7 +115,7 @@ jobs:
       - name: Bundle compiled plugin
         shell: pwsh
         run: |
-          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --oidn "$env:OIDN_ROOT" --nuke '${{ inputs.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-0.1.0-Nuke${{ inputs.nuke }}-Windows-x86_64'
+          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --oidn "$env:OIDN_ROOT" --nuke '${{ matrix.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-0.1.0-Nuke${{ matrix.nuke }}-Windows-x86_64'
           exit $LASTEXITCODE
       - name: Smoke test installation logic (host Python; Nuke launcher requires licensing)
         shell: pwsh
@@ -106,7 +129,7 @@ jobs:
             if ($LASTEXITCODE) { throw 'Installer failed; see details above' }
             python "$package/install.py" --package $package --nuke-home $nukeUserDir 2>&1 | Tee-Object -FilePath install.log -Append
             if ($LASTEXITCODE) { throw 'Installer failed; see details above' }
-            if (!(Test-Path "$nukeUserDir/IntelOIDN/${{ inputs.nuke }}/IntelOIDNDenoise.dll")) { throw 'Installed plugin missing' }
+            if (!(Test-Path "$nukeUserDir/IntelOIDN/${{ matrix.nuke }}/IntelOIDNDenoise.dll")) { throw 'Installed plugin missing' }
           } catch {
             Write-Output ('::error title=Installation smoke failure::' + $_.Exception.Message)
             if (Test-Path install.log) {
@@ -117,6 +140,6 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: IntelOIDN-Nuke${{ inputs.nuke }}-Windows
+          name: IntelOIDN-Nuke${{ matrix.nuke }}-Windows
           path: dist/*.zip
           if-no-files-found: error
