@@ -7,13 +7,16 @@ from pathlib import Path
 import subprocess
 
 
-def draft(tag):
-    result = subprocess.run(['gh', 'release', 'view', tag, '--repo', os.environ['GITHUB_REPOSITORY'],
-                             '--json', 'isDraft,body'], capture_output=True, text=True)
+def draft(reference):
+    reference = str(reference)
+    if not reference.isdecimal():
+        raise RuntimeError('Private SDK release ID must be numeric')
+    endpoint = 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/releases/' + reference
+    result = subprocess.run(['gh', 'api', endpoint], capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError('Unable to read private SDK input')
     value = json.loads(result.stdout)
-    if value['isDraft'] is not True:
+    if value['draft'] is not True:
         raise RuntimeError('SDK input must remain a private draft')
     return json.loads(value['body'])
 
