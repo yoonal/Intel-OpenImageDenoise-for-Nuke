@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   package:
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +70,7 @@ jobs:
       - name: Compile plugin and run core tests
         shell: pwsh
         run: |
-          cmake -S . -B build "-DNUKE_ROOT=$env:NUKE_ROOT" "-DNuke_INCLUDE_DIR=$env:NUKE_INCLUDE" "-DNuke_BUILD_INCLUDE_DIR=$env:NUKE_BUILD_INCLUDE" "-DNuke_DDImage_LIBRARY=$env:NUKE_LIBRARY" "-DCMAKE_PREFIX_PATH=$env:OIDN_ROOT" -DION_BUILD_NUKE=ON 2>&1 | Tee-Object -FilePath configure.log
+          cmake -G "Visual Studio 17 2022" -A x64 -S . -B build "-DNUKE_ROOT=$env:NUKE_ROOT" "-DNuke_INCLUDE_DIR=$env:NUKE_INCLUDE" "-DNuke_BUILD_INCLUDE_DIR=$env:NUKE_BUILD_INCLUDE" "-DNuke_DDImage_LIBRARY=$env:NUKE_LIBRARY" "-DCMAKE_PREFIX_PATH=$env:OIDN_ROOT" -DION_BUILD_NUKE=ON 2>&1 | Tee-Object -FilePath configure.log
           $configureResult = $LASTEXITCODE
           if ($configureResult) {
             $diagnostic = ((Get-Content configure.log -Tail 50) -join '%0A').Replace('%','%25').Replace('%250A','%0A')

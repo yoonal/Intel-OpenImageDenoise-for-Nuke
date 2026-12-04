@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $build = Join-Path $repo "build-windows-$NukeVersion"
 # Run from the developer shell/toolchain required by the selected Foundry SDK.
-cmake -S $repo -B $build "-DCMAKE_PREFIX_PATH=$OidnRoot" "-DNUKE_ROOT=$NukeRoot" -DION_BUILD_NUKE=ON
+cmake -G "Visual Studio 17 2022" -A x64 -S $repo -B $build "-DCMAKE_PREFIX_PATH=$OidnRoot" "-DNUKE_ROOT=$NukeRoot" -DION_BUILD_NUKE=ON
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $build --config Release --parallel 4
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
