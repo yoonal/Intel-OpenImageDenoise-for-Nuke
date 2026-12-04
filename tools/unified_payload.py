@@ -7,7 +7,7 @@ import struct
 import zipfile
 
 
-def build(sources, output, override_libs=None):
+def build(sources, output, override_libs=None, version='0.1.8'):
     repo = Path(__file__).resolve().parents[1]
     icon_file = repo / 'python/IntelOIDN.png'
     menu_bytes = (repo / 'python/menu.py').read_bytes()
@@ -60,7 +60,7 @@ def build(sources, output, override_libs=None):
         if not lib_path.is_file():
             raise ValueError('Missing override library: ' + str(lib_path))
         files['lib/' + lib_path.name] = lib_path.read_bytes()
-    metadata = dict(version='0.1.7', oidn='2.5.1', system='Windows', arch='x86_64',
+    metadata = dict(version=version, oidn='2.5.1', system='Windows', arch='x86_64',
                     supported_nuke=sorted(versions), sources=origins,
                     files={name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
     output = Path(output)
@@ -78,5 +78,6 @@ if __name__ == '__main__':
     parser.add_argument('sources', nargs='+')
     parser.add_argument('--output', required=True)
     parser.add_argument('--override-lib', action='append', default=[])
+    parser.add_argument('--version', default='0.1.8')
     args = parser.parse_args()
-    build(args.sources, args.output, args.override_lib)
+    build(args.sources, args.output, args.override_lib, args.version)

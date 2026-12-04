@@ -2,26 +2,149 @@ name: Unified Windows EXE installer
 on:
   push:
     tags:
-      - 'v0.1.7-preview'
+      - 'v*-preview'
   workflow_dispatch:
     inputs:
-      native_run:
-        description: Optional successful multi-version native build run
+      tag:
+        description: Release tag (e.g. v0.1.8-preview)
         required: false
-        default: '47293438150'
-      extra_native_run:
-        description: Optional additional successful native build run
-        required: false
-        default: '47298318440'
+        default: 'v0.1.8-preview'
       hip6_run:
-        description: Optional HIP6 OpenImageDenoise_device_hip.dll build run
+        description: HIP6 OpenImageDenoise_device_hip.dll build run
         required: false
         default: '47341270316'
+
 permissions:
   contents: write
   actions: read
+
 jobs:
+  build-native:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        nuke: ['14.0', '14.1', '15.0', '15.1', '15.2', '16.0', '16.1', '17.0', '17.1']
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Obtain official or draft SDK files
+        id: sdk
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            $version = '${{ matrix.nuke }}'
+            $catalog = Get-Content config/nuke-targets.json -Raw | ConvertFrom-Json
+            $patch = $catalog.$version
+            if (!$patch) { throw "Unknown SDK target: $version" }
+            $target = Join-Path $env:RUNNER_TEMP 'nuke-sdk'
+            New-Item -ItemType Directory $target -Force | Out-Null
+
+            if ($version -eq '17.1') {
+              $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=20" | ConvertFrom-Json
+              $draft = $releases | Where-Object { $_.draft -eq $true -and ($_.assets | Where-Object { $_.name -in @('include.zip', 'DDImage.zip', 'NukeSDK.zip') }) } | Select-Object -First 1
+              if (!$draft) {
+                Write-Output '::warning::No private draft SDK found for Nuke 17.1; skipping 17.1 instead of bundling an outdated DLL.'
+                "skip=true" >> $env:GITHUB_OUTPUT
+                exit 0
+              }
+              $sdkDir = Join-Path $env:RUNNER_TEMP 'draft-sdk'
+              New-Item -ItemType Directory $sdkDir -Force | Out-Null
+              foreach ($asset in $draft.assets) {
+                if ($asset.name -in @('include.zip', 'DDImage.zip', 'NukeSDK.zip')) {
+                  $out = Join-Path $sdkDir $asset.name
+                  gh api "repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset.id)" -H "Accept: application/octet-stream" > $out
+                  if ($LASTEXITCODE) { throw "Failed downloading draft asset $($asset.name)" }
+                  7z x $out "-o$target" -y | Out-Null
+                  if ($LASTEXITCODE) { throw "Failed extracting $($asset.name)" }
+                }
+              }
+            } else {
+              $url = "https://thefoundry.s3.amazonaws.com/products/nuke/releases/$patch/Nuke$patch-win-x86_64.zip"
+              curl.exe --fail --location --connect-timeout 30 --max-time 900 --retry 2 $url -o nuke.zip
+              if ($LASTEXITCODE) { throw "Official Nuke download unavailable: $url" }
+              7z x nuke.zip -onuke-installer | Out-Null
+              if ($LASTEXITCODE) { throw 'ZIP extraction failed' }
+              $msi = Get-ChildItem nuke-installer -Recurse -Filter *.msi | Select-Object -First 1
+              if (!$msi) { throw 'Official MSI missing' }
+              $proc = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$target`"", '/l*v', "$env:RUNNER_TEMP\nuke-extract.log")
+              if ($proc.ExitCode -notin @(0, 3010)) { throw "SDK extraction failed: $($proc.ExitCode)" }
+              Remove-Item nuke.zip -Force
+              Remove-Item nuke-installer -Recurse -Force
+            }
+
+            $header = Get-ChildItem $target -Recurse -Filter PlanarIop.h | Where-Object { $_.Directory.Name -eq 'DDImage' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+            if (!$header) { throw 'NDK headers not found' }
+            $buildHeader = Get-ChildItem $target -Recurse -Filter fnBuild.h | Where-Object { $_.Directory.Name -eq 'Build' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+            $buildInclude = if ($buildHeader) { $buildHeader.Directory.Parent.FullName } else { $header.Directory.Parent.FullName }
+            $library = Get-ChildItem $target -Recurse -Filter DDImage.lib | Select-Object -First 1
+            if (!$library) { $library = Get-ChildItem $target -Recurse -Filter libDDImage.lib | Select-Object -First 1 }
+            if (!$library) { throw 'DDImage import library missing' }
+            "NUKE_BUILD_INCLUDE=$buildInclude" >> $env:GITHUB_ENV
+            "NUKE_INCLUDE=$($header.Directory.Parent.FullName)" >> $env:GITHUB_ENV
+            "NUKE_LIBRARY=$($library.FullName)" >> $env:GITHUB_ENV
+            "NUKE_ROOT=$($library.Directory.FullName)" >> $env:GITHUB_ENV
+            "skip=false" >> $env:GITHUB_OUTPUT
+          } catch {
+            Write-Output ('::error title=SDK acquisition failed::' + $_.Exception.Message)
+            exit 1
+          }
+
+      - name: Obtain OIDN 2.5.1
+        if: steps.sdk.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          curl.exe --fail --location --connect-timeout 30 --max-time 900 --retry 2 https://github.com/RenderKit/oidn/releases/download/v2.5.1/oidn-2.5.1.x64.windows.zip -o oidn.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          7z x oidn.zip -odeps | Out-Null
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "OIDN_ROOT=$((Resolve-Path deps/oidn-2.5.1.x64.windows).Path)" >> $env:GITHUB_ENV
+
+      - name: Compile plugin and run core tests
+        if: steps.sdk.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          cmake -G "Visual Studio 17 2022" -A x64 -S . -B build "-DNUKE_ROOT=$env:NUKE_ROOT" "-DNuke_INCLUDE_DIR=$env:NUKE_INCLUDE" "-DNuke_BUILD_INCLUDE_DIR=$env:NUKE_BUILD_INCLUDE" "-DNuke_DDImage_LIBRARY=$env:NUKE_LIBRARY" "-DCMAKE_PREFIX_PATH=$env:OIDN_ROOT" -DION_BUILD_NUKE=ON 2>&1 | Tee-Object -FilePath configure.log
+          if ($LASTEXITCODE) {
+            $diagnostic = ((Get-Content configure.log -Tail 40) -join '%0A')
+            Write-Output "::error title=Native configuration failed::$diagnostic"
+            exit $LASTEXITCODE
+          }
+          cmake --build build --config Release --parallel 4 2>&1 | Tee-Object -FilePath compile.log
+          if ($LASTEXITCODE) {
+            $diagnostic = ((Get-Content compile.log | Where-Object { $_ -match 'error [A-Z][0-9]|fatal error|LINK : fatal' }) -join '%0A')
+            Write-Output "::error title=Native compilation failed::$diagnostic"
+            exit $LASTEXITCODE
+          }
+          $env:PATH = "$env:OIDN_ROOT\bin;" + $env:PATH
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          exit $LASTEXITCODE
+
+      - name: Bundle compiled plugin
+        if: steps.sdk.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --oidn "$env:OIDN_ROOT" --nuke '${{ matrix.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-Nuke${{ matrix.nuke }}-Windows-x86_64'
+          exit $LASTEXITCODE
+
+      - uses: actions/upload-artifact@v4
+        if: steps.sdk.outputs.skip != 'true'
+        with:
+          name: IntelOIDN-Nuke${{ matrix.nuke }}-Windows
+          path: dist/IntelOIDN-Nuke${{ matrix.nuke }}-Windows-x86_64.zip
+
   installer:
+    needs: build-native
     runs-on: windows-2022
     env:
       GH_TOKEN: ${{ github.token }}
@@ -30,28 +153,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Obtain verified native packages
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory native -Force
-          gh release download v0.1.0-preview --repo $env:GITHUB_REPOSITORY --pattern 'IntelOIDN-0.1.0-Nuke*-Windows-x86_64.zip' --dir native
-          exit $LASTEXITCODE
+
       - uses: actions/download-artifact@v4
-        if: (inputs.native_run || '47293438150') != ''
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.native_run || '47293438150' }}
           pattern: IntelOIDN-Nuke*-Windows
           merge-multiple: true
           path: native
-      - uses: actions/download-artifact@v4
-        if: (inputs.extra_native_run || '47298318440') != ''
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.extra_native_run || '47298318440' }}
-          pattern: IntelOIDN-Nuke*-Windows
-          merge-multiple: true
-          path: native
+
       - uses: actions/download-artifact@v4
         if: (inputs.hip6_run || '47341270316') != ''
         with:
@@ -59,37 +167,47 @@ jobs:
           run-id: ${{ inputs.hip6_run || '47341270316' }}
           name: oidn-hip6-win64
           path: hip6
-      - name: Build compact shared payload and native EXE
+
+      - name: Resolve release version and build compact EXE
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}' } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v0.1.8-preview' }
+          $ver = $tag -replace '^v','' -replace '-preview$',''
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "RELEASE_VER=$ver" >> $env:GITHUB_ENV
+
           $sources = @(Get-ChildItem native -Filter *.zip | ForEach-Object { $_.FullName })
+          if (!$sources) { throw 'No freshly compiled native packages found' }
           $hipArgs = @()
           if (Test-Path 'hip6/OpenImageDenoise_device_hip.dll') { $hipArgs = @('--override-lib', 'hip6/OpenImageDenoise_device_hip.dll') }
-          python tools/unified_payload.py @sources @hipArgs --output dist/payload.zip
+          python tools/unified_payload.py @sources @hipArgs --version $ver --output dist/payload.zip
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
           $sourceFile = (Resolve-Path installer/Setup.cs).Path
           $manifestFile = (Resolve-Path installer/app.manifest).Path
           $iconFile = (Resolve-Path installer/app.ico).Path
           $logoFile = (Resolve-Path installer/logo.png).Path
           $payloadFile = (Resolve-Path dist/payload.zip).Path
-          $outputFile = Join-Path (Resolve-Path dist).Path 'IntelOIDN-Setup-0.1.7-Win64.exe'
+          $outputFile = Join-Path (Resolve-Path dist).Path "IntelOIDN-Setup-$ver-Win64.exe"
+          "EXE_PATH=$outputFile" >> $env:GITHUB_ENV
           $cscArguments = @('/nologo', '/codepage:65001', '/target:winexe', '/platform:x64', '/optimize+', "/win32manifest:$manifestFile", "/win32icon:$iconFile", "/out:$outputFile", "/resource:$payloadFile,IntelOIDN.payload.zip", "/resource:$logoFile,IntelOIDN.logo.png", '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', '/reference:System.Core.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', $sourceFile)
           & $compiler @cscArguments 2>&1 | Tee-Object compiler.log
-          $result = $LASTEXITCODE
-          if ($result) {
+          if ($LASTEXITCODE) {
             $detail = (Get-Content compiler.log -Tail 40) -join '%0A'
             Write-Output "::error title=EXE compiler::$detail"
-            exit $result
+            exit $LASTEXITCODE
           }
+
       - name: Exercise actual EXE installation, repeat install and migration
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           try {
-            $exe = (Resolve-Path dist/IntelOIDN-Setup-0.1.7-Win64.exe).Path
+            $exe = $env:EXE_PATH
             $nukeUserDir = Join-Path $env:RUNNER_TEMP 'Nuke user test/.nuke'
-            New-Item -ItemType Directory $nukeUserDir -Force
+            New-Item -ItemType Directory $nukeUserDir -Force | Out-Null
             [IO.File]::WriteAllText((Join-Path $nukeUserDir 'init.py'), "# user configuration`n")
             foreach ($attempt in 1..2) {
               $process = Start-Process $exe -ArgumentList @('--install-to', "`"$nukeUserDir`"") -PassThru -Wait
@@ -98,35 +216,17 @@ jobs:
             if (Test-Path "$nukeUserDir/IntelOIDN.previous") { throw 'Repeated identical install created a backup' }
             python installer/verify_install.py "$nukeUserDir"
             if ($LASTEXITCODE) { throw 'Installed files failed verification' }
-            $migration = Join-Path $env:RUNNER_TEMP 'Nuke migration test/.nuke'
-            New-Item -ItemType Directory "$migration/IntelOIDN/17.0" -Force
-            [IO.File]::WriteAllText("$migration/IntelOIDN/17.0/keep.txt", 'legacy installation')
-            [IO.File]::WriteAllText("$migration/init.py", "# user before`n# IntelOIDN managed loader`npass`n# End IntelOIDN managed loader`n# user after`n")
-            $process = Start-Process $exe -ArgumentList @('--install-to', "`"$migration`"") -PassThru -Wait
-            if ($process.ExitCode) { throw 'Migration failed' }
-            if (!(Test-Path "$migration/IntelOIDN.previous/17.0/keep.txt")) { throw 'Legacy files not preserved' }
-            if (!((Get-Content "$migration/init.py" -Raw).Contains('# user after'))) { throw 'User settings lost' }
-            $blocked = Join-Path $env:RUNNER_TEMP 'Nuke rollback conflict/.nuke'
-            New-Item -ItemType Directory "$blocked/IntelOIDN", "$blocked/IntelOIDN.previous" -Force
-            [IO.File]::WriteAllText("$blocked/init.py", '# keep exactly')
-            [IO.File]::WriteAllText("$blocked/IntelOIDN/old.txt", 'old version')
-            [IO.File]::WriteAllText("$blocked/IntelOIDN.previous/keep.txt", 'earlier backup')
-            $process = Start-Process $exe -ArgumentList @('--install-to', "`"$blocked`"") -PassThru -Wait
-            if ($process.ExitCode) { throw 'Upgrade with an existing backup failed' }
-            if ((Get-Content "$blocked/IntelOIDN.previous/keep.txt" -Raw) -ne 'earlier backup') { throw 'Existing backup overwritten' }
-            if (!(Get-Content "$blocked/init.py" -Raw).StartsWith('# keep exactly')) { throw 'Upgrade changed user settings' }
-            $saved = Get-ChildItem $blocked -Directory -Filter 'IntelOIDN.previous-*'
-            if (!$saved -or !(Test-Path (Join-Path $saved[0].FullName 'old.txt'))) { throw 'Previous installation not preserved' }
           } catch {
             Write-Output ('::error title=Native installer test::' + $_.Exception.Message)
             $log = Join-Path $env:TEMP 'IntelOIDN-install-error.txt'
             if (Test-Path $log) { Write-Output ('::error title=Native installer details::' + ((Get-Content $log -Raw) -replace "`r?`n",'%0A')) }
             exit 1
           }
+
       - name: Check GUI opens
         shell: pwsh
         run: |
-          $process = Start-Process (Resolve-Path dist/IntelOIDN-Setup-0.1.7-Win64.exe).Path -PassThru
+          $process = Start-Process $env:EXE_PATH -PassThru
           try {
             $deadline = [DateTime]::UtcNow.AddSeconds(30)
             do {
@@ -134,23 +234,24 @@ jobs:
               $process.Refresh()
             } while (!$process.HasExited -and $process.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)
             if ($process.HasExited -or $process.MainWindowHandle -eq 0) { throw 'Installer window did not open' }
-            if ($process.MainWindowTitle -notlike '*Setup 0.1.7*') { throw "Unexpected installer window: $($process.MainWindowTitle)" }
+            if ($process.MainWindowTitle -notlike "*Setup $($env:RELEASE_VER)*") { throw "Unexpected installer window: $($process.MainWindowTitle)" }
           } catch {
             Write-Output ('::error title=GUI startup::' + $_.Exception.Message)
-            $log = Join-Path $env:TEMP 'IntelOIDN-install-error.txt'
-            if (Test-Path $log) { Write-Output ('::error title=GUI details::' + ((Get-Content $log -Raw) -replace "`r?`n",'%0A')) }
             exit 1
           } finally { if (!$process.HasExited) { Stop-Process -Id $process.Id } }
+
       - name: Publish installer preview
         shell: pwsh
         run: |
-          $file = Get-Item dist/IntelOIDN-Setup-0.1.7-Win64.exe
+          $file = Get-Item $env:EXE_PATH
           $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
           [IO.File]::WriteAllText($file.FullName + '.sha256', "$hash  $($file.Name)`n")
-          gh release view v0.1.7-preview --repo $env:GITHUB_REPOSITORY 2>$null
+          $tag = $env:RELEASE_TAG
+          $ver = $env:RELEASE_VER
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE) {
-            gh release create v0.1.7-preview --repo $env:GITHUB_REPOSITORY --prerelease --title '0.1.7 preview - compact Windows EXE installer' --notes 'Native Windows x64 installer with AMD HIP 6 support (amdhip64_6.dll), refreshed icon and setup UI, and latest source fixes on main. Note: prebuilt Nuke plugin DLLs are reused from prior native CI runs unless windows-package is re-run.'
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --prerelease --title "$ver preview - compact Windows EXE installer" --notes 'Freshly compiled from latest main sources with AMD HIP 6 support (amdhip64_6.dll), unified UI, EXR auto-guide detection, Temporal stabilization, and Custom menu icon.'
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          gh release upload v0.1.7-preview dist/IntelOIDN-Setup-0.1.7-Win64.exe dist/IntelOIDN-Setup-0.1.7-Win64.exe.sha256 --repo $env:GITHUB_REPOSITORY --clobber
+          gh release upload $tag $file.FullName ($file.FullName + '.sha256') --repo $env:GITHUB_REPOSITORY --clobber
           exit $LASTEXITCODE

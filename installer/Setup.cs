@@ -57,6 +57,7 @@ sealed class Payload : IDisposable {
             if (!File.Exists(path) || Hash(path) != (string)item.Value) throw new IOException("Package verification failed: " + item.Key);
         }
     }
+    public string Version { get { return (string)Manifest["version"]; } }
     public string Versions {
         get {
             List<string> values = new List<string>();
@@ -158,7 +159,7 @@ static class Setup {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 using (Form form = new Form()) {
-                    form.Text = "Intel OIDN for Nuke - Setup 0.1.7";
+                    form.Text = "Intel OIDN for Nuke - Setup " + payload.Version;
                     form.ClientSize = new Size(600, 336);
                     form.FormBorderStyle = FormBorderStyle.FixedDialog;
                     form.MaximizeBox = false;
