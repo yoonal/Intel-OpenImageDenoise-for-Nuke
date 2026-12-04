@@ -76,15 +76,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $ninjaDir = Join-Path $env:VS_PATH 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
           $cmakeDir = Join-Path $env:VS_PATH 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
-          $cmd = @"
-call "$env:VS_PATH\VC\Auxiliary\Build\vcvars64.bat"
-set "PATH=$ninjaDir;$cmakeDir;$env:HIP_PATH\bin;%PATH%"
-cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DOIDN_DEVICE_CPU=OFF -DOIDN_DEVICE_SYCL=OFF -DOIDN_DEVICE_CUDA=OFF -DOIDN_DEVICE_HIP=ON -DOIDN_APPS=OFF -S oidn-src -B oidn-build
-if errorlevel 1 exit /b %errorlevel%
-cmake --build oidn-build --target OpenImageDenoise_device_hip --parallel 4
-"@
+          $lines = @(
+            "call `"$env:VS_PATH\VC\Auxiliary\Build\vcvars64.bat`"",
+            "set `"PATH=$ninjaDir;$cmakeDir;$env:HIP_PATH\bin;%PATH%`"",
+            "cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DOIDN_DEVICE_CPU=OFF -DOIDN_DEVICE_SYCL=OFF -DOIDN_DEVICE_CUDA=OFF -DOIDN_DEVICE_HIP=ON -DOIDN_APPS=OFF -S oidn-src -B oidn-build",
+            "if errorlevel 1 exit /b %errorlevel%",
+            "cmake --build oidn-build --target OpenImageDenoise_device_hip --parallel 4"
+          )
           $cmdPath = Join-Path $env:RUNNER_TEMP 'build-hip.cmd'
-          [IO.File]::WriteAllText($cmdPath, $cmd)
+          [IO.File]::WriteAllLines($cmdPath, $lines)
           & cmd.exe /c "`"$cmdPath`"" 2>&1 | Tee-Object -FilePath hip-build.log
           if ($LASTEXITCODE) {
             $tail = ((Get-Content hip-build.log -Tail 35) -join '%0A').Replace('%', '%25').Replace('%250A', '%0A')
