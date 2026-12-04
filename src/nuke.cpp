@@ -82,13 +82,23 @@ public:
      if(format.x()!=bounds.x()||format.y()!=bounds.y()||format.r()!=bounds.r()||format.t()!=bounds.t())
       throw std::runtime_error("Guide format differs from beauty; add a Reformat before the guide input");
      ImagePlane src(bounds,false,Mask_RGB,3); in->fetchPlane(src);
-     const int cs=src.chanStride(),rs=src.rowStride(),xs=src.colStride();
+     if(aborted()||cancelled()||!src.readable())return;
+     const Box sb=src.bounds();
+     const int64_t cs=src.chanStride(),rs=src.rowStride(),xs=src.colStride();
      const int cr=src.chanNo(Chan_Red),cg=src.chanNo(Chan_Green),cb=src.chanNo(Chan_Blue);
      if(cr<0||cg<0||cb<0)throw std::runtime_error("Input is missing RGB channels");
      const int chIdx[3]={cr,cg,cb};
-     images[i].resize(size_t(w)*h*3);
-     for(int y=0;y<h;++y)for(int x=0;x<w;++x)for(int c=0;c<3;++c)
-      images[i][(size_t(y)*w+x)*3+c]=src.readable()[chIdx[c]*cs+y*rs+x*xs];
+     images[i].assign(size_t(w)*h*3,0.f);
+     for(int y=bounds.y();y<bounds.t();++y) {
+      if(y<sb.y()||y>=sb.t())continue;
+      for(int x=bounds.x();x<bounds.r();++x) {
+       if(x<sb.x()||x>=sb.r())continue;
+       const size_t dst=(size_t(y-bounds.y())*w+(x-bounds.x()))*3;
+       const int sy=y-sb.y(),sx=x-sb.x();
+       for(int c=0;c<3;++c)
+        images[i][dst+c]=src.readable()[chIdx[c]*cs+sy*rs+sx*xs];
+      }
+     }
     }
     ion::Settings settings; settings.quality=static_cast<ion::Quality>(quality_);
     const oidn::DeviceType types[]={oidn::DeviceType::Default,oidn::DeviceType::CPU,oidn::DeviceType::SYCL,oidn::DeviceType::CUDA,oidn::DeviceType::HIP,oidn::DeviceType::Metal};
@@ -102,14 +112,17 @@ public:
    }
    // Fetch all requested original channels so alpha and arbitrary AOVs survive.
    plane.makeWritable();
+   if(!plane.writable())return;
    ImagePlane original(plane.bounds(),false,plane.channels(),plane.channels().size());
    input0().fetchPlane(original);
-   const int pcs=plane.chanStride(),prs=plane.rowStride(),pxs=plane.colStride();
-   const int ocs=original.chanStride(),ors=original.rowStride(),oxs=original.colStride();
+   if(aborted()||cancelled())return;
+   const bool hasOrig=original.readable()!=nullptr && original.bounds()==plane.bounds();
+   const int64_t pcs=plane.chanStride(),prs=plane.rowStride(),pxs=plane.colStride();
+   const int64_t ocs=original.chanStride(),ors=original.rowStride(),oxs=original.colStride();
    foreach(z,plane.channels()) {
     const int pc=plane.chanNo(z);
     if(pc<0)continue;
-    const int oc=original.chanNo(z);
+    const int oc=hasOrig ? original.chanNo(z) : -1;
     const int rgb=z==Chan_Red?0:z==Chan_Green?1:z==Chan_Blue?2:-1;
     for(int y=plane.bounds().y();y<plane.bounds().t();++y)for(int x=plane.bounds().x();x<plane.bounds().r();++x) {
      const int py=y-plane.bounds().y(),px=x-plane.bounds().x();
