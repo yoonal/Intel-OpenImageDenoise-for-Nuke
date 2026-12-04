@@ -1,0 +1,41 @@
+name: Core and installer checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  core:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Download official OIDN 2.5.1
+        shell: python
+        run: |
+          import pathlib, tarfile, urllib.request, zipfile, sys
+          windows = sys.platform == 'win32'
+          asset = 'oidn-2.5.1.' + ('x64.windows.zip' if windows else 'x86_64.linux.tar.gz')
+          urllib.request.urlretrieve('https://github.com/RenderKit/oidn/releases/download/v2.5.1/' + asset, asset)
+          if windows:
+              with zipfile.ZipFile(asset) as archive: archive.extractall('deps')
+          else:
+              with tarfile.open(asset) as archive: archive.extractall('deps', filter='data')
+          root = next(pathlib.Path('deps').iterdir()).resolve()
+          pathlib.Path('oidn-path.txt').write_text(str(root))
+      - name: Configure, build and test
+        shell: pwsh
+        run: |
+          $oidn = Get-Content oidn-path.txt
+          cmake -S . -B build "-DCMAKE_PREFIX_PATH=$oidn"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($IsWindows) { $env:PATH = "$oidn\bin;" + $env:PATH }
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          exit $LASTEXITCODE

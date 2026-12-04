@@ -1,0 +1,25 @@
+# Validation and release gate
+
+Validated in Linux x86_64 cloud environment with GCC 14.2, CMake 3.31.6 and official OIDN 2.5.1:
+
+- Core compiles and links against OIDN's installed CMake target.
+- CPU: Fast/Balanced/High constant-image preservation, noisy-guide prefilter path,
+  mix=0 exact bypass, signed residual, invalid dimensions, normal without albedo,
+  mismatched guide size, cancellation before execution, NaN rejection: 13 scenarios, including actual noise reduction and half-mix output.
+- Installer: initial install, identical reinstall, upgrade backup, checksum tampering,
+  wrong Nuke version, path traversal, rollback on init backup conflict: 9 tests, including version coexistence, backup preservation and synthetic packaging contract checks.
+
+Outstanding release gates (do not distribute as a validated Nuke binary):
+
+1. Compile adapter using real NDK with the bundled FindNuke module; resolve any version-specific SDK API differences.
+2. Load in supported Nuke; render RGB/RGBA, arbitrary AOVs, negative/nonzero image
+   origins, cropped bounding boxes, proxy formats and disconnected guide inputs.
+3. Verify alpha/channel passthrough and error/cancellation behavior during rendering.
+4. Validate on representative noisy renders, including edges, fireflies and guides.
+5. Exercise host multithreading and concurrent renders; profile memory and performance.
+6. Verify Windows DLL and macOS loader paths, code signing and clean-machine install.
+7. Validate each intended GPU backend and driver; confirm cancel during execution.
+8. Produce full build-to-ZIP-to-install smoke test with actual plugin binaries.
+
+No Nuke runtime, GPU or packaging compatibility claim is made by the core tests.
+No synthetic NDK stubs or fake plugin binaries are used to claim readiness.
