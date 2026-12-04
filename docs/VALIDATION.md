@@ -39,3 +39,16 @@ Implementation commit `3bb30e3`: [run 47284179518](https://github.com/yoonal/Int
   specific downloaded binary.
 - Installer GUI entry-point tests simulate the nuke module; they do not constitute
   a real Nuke GUI test. Runtime node behavior and launcher licensing remain unverified.
+
+## Final preview downloads (Visual Studio 2022)
+
+- Nuke 15.1: [native build 47287771226](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47287771226), success.
+- Nuke 17.0: [native build 47287776695](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47287776695), success.
+- Both packages were downloaded and verified locally: ZIP SHA256, all 32 manifest
+  files, AMD64 PE DLL headers/characteristics and installation entry points.
+- Both include OIDN 2.5.1 and omit a separate Python executable. DLL sizes:
+  Nuke 15.1 = 41,984 bytes; Nuke 17.0 = 45,056 bytes.
+- Preview assets and SHA256 sidecars are attached to the draft v0.1.0-preview
+  release. This is a saved draft, not a publicly published stable release.
+- Actual Nuke rendering and Nuke-embedded-Python launcher execution remain
+  unverified; installation smoke checks used GitHub's host Python.
