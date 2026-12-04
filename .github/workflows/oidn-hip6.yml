@@ -22,32 +22,47 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $exe = Join-Path $env:RUNNER_TEMP 'amd-hip-6.4.2.exe'
-          curl.exe --fail --location --retry 2 -e "https://www.amd.com/" "https://download.amd.com/developer/eula/rocm-hub/AMD-Software-PRO-Edition-25.Q3-Win10-Win11-For-HIP.exe" -o $exe
-          if ($LASTEXITCODE) { throw "Download failed: $LASTEXITCODE" }
-          $extract = Join-Path $env:RUNNER_TEMP 'hip-extract'
-          7z x $exe "-o$extract" -y | Out-Null
-          $msi = Get-ChildItem $extract -Recurse -Filter '*HIP*.msi' -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($msi) {
-            Write-Host "Installing HIP MSI: $($msi.FullName)"
-            $proc = Start-Process msiexec.exe -ArgumentList @('/i', "`"$($msi.FullName)`"", '/qn', '/norestart') -Wait -PassThru
-            if ($proc.ExitCode -notin @(0, 3010)) { throw "MSI install failed: $($proc.ExitCode)" }
-          } else {
-            Write-Host "Running AMD installer silently..."
-            $proc = Start-Process $exe -ArgumentList @('-install') -Wait -PassThru
-            if ($proc.ExitCode -notin @(0, 3010)) { throw "Installer failed: $($proc.ExitCode)" }
+          try {
+            $exe = Join-Path $env:RUNNER_TEMP 'amd-hip-6.4.2.exe'
+            curl.exe --fail --location --retry 2 -e "https://www.amd.com/" "https://download.amd.com/developer/eula/rocm-hub/AMD-Software-PRO-Edition-25.Q3-Win10-Win11-For-HIP.exe" -o $exe
+            if ($LASTEXITCODE) { throw "Download failed: $LASTEXITCODE" }
+            $extract = Join-Path $env:RUNNER_TEMP 'hip-extract'
+            7z x $exe "-o$extract" -y | Out-Null
+            $msis = Get-ChildItem $extract -Recurse -Filter '*.msi' -ErrorAction SilentlyContinue
+            Write-Host "Extracted MSIs: $($msis.Name -join ', ')"
+            $msi = $msis | Where-Object { $_.Name -match 'HIP|ROCm' } | Select-Object -First 1
+            if ($msi) {
+              Write-Host "Installing HIP MSI: $($msi.FullName)"
+              $log = Join-Path $env:RUNNER_TEMP 'hip-msi.log'
+              $proc = Start-Process msiexec.exe -ArgumentList @('/i', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
+              if ($proc.ExitCode -notin @(0, 3010)) {
+                $tail = if (Test-Path $log) { (Get-Content $log -Tail 25) -join '%0A' } else { '' }
+                throw "MSI install failed ($($proc.ExitCode)): $tail"
+              }
+            } else {
+              Write-Host "No HIP MSI found; running AMD installer silently..."
+              $log = Join-Path $env:RUNNER_TEMP 'amd-hip-install.log'
+              $proc = Start-Process $exe -ArgumentList @('-install', '-log', "`"$log`"") -Wait -PassThru
+              if ($proc.ExitCode -notin @(0, 3010)) {
+                $tail = if (Test-Path $log) { (Get-Content $log -Tail 25) -join '%0A' } else { '' }
+                throw "Installer failed ($($proc.ExitCode)): $tail"
+              }
+            }
+            Remove-Item $exe -Force -ErrorAction SilentlyContinue
+            Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
+            $hipPath = [Environment]::GetEnvironmentVariable('HIP_PATH', 'Machine')
+            if (!$hipPath) {
+              $candidate = Get-ChildItem 'C:\Program Files\AMD\ROCm' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+              if ($candidate) { $hipPath = $candidate.FullName }
+            }
+            if (!$hipPath -or !(Test-Path $hipPath)) { throw 'HIP_PATH not found after installation' }
+            Write-Host "HIP_PATH=$hipPath"
+            "HIP_PATH=$hipPath" >> $env:GITHUB_ENV
+            Get-ChildItem (Join-Path $hipPath 'bin') -Filter 'amdhip64*.dll' | Select-Object Name, Length
+          } catch {
+            Write-Output ('::error title=HIP SDK install::' + ($_.Exception.Message -replace "`r?`n", '%0A'))
+            exit 1
           }
-          Remove-Item $exe -Force -ErrorAction SilentlyContinue
-          Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
-          $hipPath = [Environment]::GetEnvironmentVariable('HIP_PATH', 'Machine')
-          if (!$hipPath) {
-            $candidate = Get-ChildItem 'C:\Program Files\AMD\ROCm' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
-            if ($candidate) { $hipPath = $candidate.FullName }
-          }
-          if (!$hipPath -or !(Test-Path $hipPath)) { throw 'HIP_PATH not found after installation' }
-          Write-Host "HIP_PATH=$hipPath"
-          "HIP_PATH=$hipPath" >> $env:GITHUB_ENV
-          Get-ChildItem (Join-Path $hipPath 'bin') -Filter 'amdhip64*.dll' | Select-Object Name, Length
 
       - name: Clone OIDN 2.5.1 source
         shell: pwsh
@@ -56,21 +71,26 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Build OpenImageDenoise_device_hip.dll (HIP 6)
-        shell: cmd
+        shell: pwsh
         run: |
-          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat"
-          set "PATH=%HIP_PATH%\bin;%PATH%"
-          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
-            -DOIDN_DEVICE_CPU=OFF ^
-            -DOIDN_DEVICE_SYCL=OFF ^
-            -DOIDN_DEVICE_CUDA=OFF ^
-            -DOIDN_DEVICE_HIP=ON ^
-            -DOIDN_APPS=OFF ^
-            -S oidn-src -B oidn-build
-          if errorlevel 1 exit /b %errorlevel%
-          cmake --build oidn-build --target OpenImageDenoise_device_hip --parallel 4
-          if errorlevel 1 exit /b %errorlevel%
+          $ErrorActionPreference = 'Stop'
+          $ninjaDir = Join-Path $env:VS_PATH 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
+          $cmakeDir = Join-Path $env:VS_PATH 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
+          $cmd = @"
+call "$env:VS_PATH\VC\Auxiliary\Build\vcvars64.bat"
+set "PATH=$ninjaDir;$cmakeDir;$env:HIP_PATH\bin;%PATH%"
+cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DOIDN_DEVICE_CPU=OFF -DOIDN_DEVICE_SYCL=OFF -DOIDN_DEVICE_CUDA=OFF -DOIDN_DEVICE_HIP=ON -DOIDN_APPS=OFF -S oidn-src -B oidn-build
+if errorlevel 1 exit /b %errorlevel%
+cmake --build oidn-build --target OpenImageDenoise_device_hip --parallel 4
+"@
+          $cmdPath = Join-Path $env:RUNNER_TEMP 'build-hip.cmd'
+          [IO.File]::WriteAllText($cmdPath, $cmd)
+          & cmd.exe /c "`"$cmdPath`"" 2>&1 | Tee-Object -FilePath hip-build.log
+          if ($LASTEXITCODE) {
+            $tail = ((Get-Content hip-build.log -Tail 35) -join '%0A').Replace('%', '%25').Replace('%250A', '%0A')
+            Write-Output "::error title=OIDN HIP build::$tail"
+            exit $LASTEXITCODE
+          }
 
       - name: Verify amdhip64_6.dll linkage and stage artifact
         shell: pwsh
