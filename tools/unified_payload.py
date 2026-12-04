@@ -7,7 +7,7 @@ import struct
 import zipfile
 
 
-def build(sources, output, override_libs=None, version='0.1.8'):
+def build(sources, output, override_libs=None, version='0.1.9'):
     repo = Path(__file__).resolve().parents[1]
     icon_file = repo / 'python/IntelOIDN.png'
     menu_bytes = (repo / 'python/menu.py').read_bytes()
@@ -23,20 +23,20 @@ def build(sources, output, override_libs=None, version='0.1.8'):
                 data = archive.read('IntelOIDN/' + name)
                 if hashlib.sha256(data).hexdigest() != digest:
                     raise ValueError('Corrupt source package: ' + name)
-            version = manifest['nuke']
-            if version in versions:
+            nuke_version = manifest['nuke']
+            if nuke_version in versions:
                 raise ValueError('Duplicate Nuke version')
-            versions.append(version)
-            origins[version] = hashlib.sha256(source.read_bytes()).hexdigest()
+            versions.append(nuke_version)
+            origins[nuke_version] = hashlib.sha256(source.read_bytes()).hexdigest()
             binary = archive.read('IntelOIDN/IntelOIDNDenoise.dll')
             offset = struct.unpack_from('<I', binary, 60)[0]
             if binary[:2] != b'MZ' or binary[offset:offset+4] != b'PE\0\0' or struct.unpack_from('<H', binary, offset+4)[0] != 0x8664:
                 raise ValueError('Expected real Windows AMD64 plugin')
-            files['plugins/' + version + '/IntelOIDNDenoise.dll'] = binary
-            files['plugins/' + version + '/menu.py'] = menu_bytes
+            files['plugins/' + nuke_version + '/IntelOIDNDenoise.dll'] = binary
+            files['plugins/' + nuke_version + '/menu.py'] = menu_bytes
             if icon_bytes is not None:
-                files['plugins/' + version + '/IntelOIDN.png'] = icon_bytes
-            files['plugins/' + version + '/init.py'] = (
+                files['plugins/' + nuke_version + '/IntelOIDN.png'] = icon_bytes
+            files['plugins/' + nuke_version + '/init.py'] = (
                 'import os\n'
                 'if os.name == "nt":\n'
                 '    _ion_lib = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "lib"))\n'

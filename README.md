@@ -1,4 +1,4 @@
-> Latest: [Windows x64 0.1.8 EXE](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/releases/download/v0.1.8-preview/IntelOIDN-Setup-0.1.8-Win64.exe) includes freshly compiled Nuke 14.0–17.0 (plus 17.1 when draft SDK is provided), AMD HIP 6 (`amdhip64_6.dll`), EXR auto-guide detection, and Temporal stabilization. One shared OIDN runtime; no bundled Python or PowerShell. See [coverage evidence](docs/COMPATIBILITY.md). Rendering inside licensed Nuke remains a preview validation step.
+> Latest: [Windows x64 0.1.9 EXE](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/releases/download/v0.1.9-preview/IntelOIDN-Setup-0.1.9-Win64.exe) includes freshly compiled Nuke 14.0–17.1, AMD HIP 6 (`amdhip64_6.dll`), EXR auto-guide detection, and Temporal stabilization. One shared OIDN runtime; no bundled Python or PowerShell. See [coverage evidence](docs/COMPATIBILITY.md). Rendering inside licensed Nuke remains a preview validation step.
 
 # Intel OpenImageDenoise for Nuke
 
