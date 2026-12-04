@@ -32,8 +32,14 @@ def build(sources, output):
             files['plugins/' + version + '/menu.py'] = archive.read('IntelOIDN/menu.py')
             files['plugins/' + version + '/init.py'] = (
                 'import os\n'
-                'if os.name == "nt" and hasattr(os, "add_dll_directory"):\n'
-                '    _ion_runtime = os.add_dll_directory(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "lib")))\n'
+                'if os.name == "nt":\n'
+                '    _ion_lib = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "lib"))\n'
+                '    if os.path.isdir(_ion_lib):\n'
+                '        _ion_paths = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]\n'
+                '        if not any(os.path.normcase(p) == os.path.normcase(_ion_lib) for p in _ion_paths):\n'
+                '            os.environ["PATH"] = os.pathsep.join([_ion_lib] + _ion_paths)\n'
+                '        if hasattr(os, "add_dll_directory"):\n'
+                '            _ion_runtime = os.add_dll_directory(_ion_lib)\n'
             ).encode()
             for name in manifest['files']:
                 if (name.startswith('lib/') and name.lower().endswith('.dll')) or (name.startswith('licenses/') and name.lower().endswith('.txt')) or name == 'LICENSE':

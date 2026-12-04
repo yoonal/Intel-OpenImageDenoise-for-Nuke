@@ -3,12 +3,32 @@
 import argparse
 import hashlib
 import json
+import locale
 import os
 from pathlib import Path
 import platform
 import re
 import shutil
 import tempfile
+
+
+def _read_init(path):
+    """Read init.py as UTF-8, falling back to the system ANSI encoding if needed."""
+    if not path.exists():
+        return '', 'utf-8'
+    raw = path.read_bytes()
+    candidates = ['utf-8']
+    preferred = locale.getpreferredencoding(False)
+    if preferred and preferred.lower() != 'utf-8':
+        candidates.append(preferred)
+    if os.name == 'nt':
+        candidates.append('mbcs')
+    for enc in candidates:
+        try:
+            return raw.decode(enc), enc
+        except UnicodeDecodeError:
+            continue
+    raise ValueError('Unable to decode existing init.py as UTF-8 or system encoding')
 
 
 def install(package, nuke_home, nuke_version, system=None, machine=None):
@@ -41,7 +61,7 @@ def install(package, nuke_home, nuke_version, system=None, machine=None):
     init = nuke_home / 'init.py'
     if init.is_symlink():
         raise ValueError('init.py is a symlink; use a real configuration directory')
-    existing = init.read_text(encoding='utf-8') if init.exists() else ''
+    existing, init_encoding = _read_init(init)
     marker = '# IntelOIDN managed loader'
     loader = (marker + '\nimport nuke as _ion_nuke\n'
               'import os as _ion_os\n'
@@ -81,7 +101,7 @@ def install(package, nuke_home, nuke_version, system=None, machine=None):
                         raise ValueError('init.py backup exists; preserve it before installation')
                     shutil.copy2(init, backup_init)
                 updated = nuke_home / 'init.py.inteloidn-new'
-                with updated.open('x', encoding='utf-8') as stream:
+                with updated.open('x', encoding=init_encoding, newline='') as stream:
                     stream.write(existing + '\n' + loader)
                 os.replace(updated, init)
         except Exception:

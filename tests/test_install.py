@@ -116,6 +116,15 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((self.home / 'IntelOIDN/15.1').exists())
         self.assertEqual((self.home / 'init.py').read_text(), '# user settings\n')
 
+    def test_non_utf8_init_py_preserved(self):
+        gbk_bytes = '# \u627e\u5230\n'.encode('gbk')
+        (self.home / 'init.py').write_bytes(gbk_bytes)
+        with mock.patch('locale.getpreferredencoding', return_value='gbk'):
+            self.install()
+        raw = (self.home / 'init.py').read_bytes()
+        self.assertTrue(raw.startswith(gbk_bytes))
+        self.assertIn(b'# IntelOIDN managed loader', raw)
+
 
 if __name__ == '__main__':
     unittest.main()

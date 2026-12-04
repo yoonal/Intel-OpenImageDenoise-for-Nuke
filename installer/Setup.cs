@@ -69,6 +69,22 @@ sealed class Payload : IDisposable {
         if ((File.Exists(path) || Directory.Exists(path)) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Installation target is a link. Choose a regular configuration folder: " + path);
     }
+    static string ReadInitFile(string path, out Encoding encoding) {
+        if (!File.Exists(path)) {
+            encoding = new UTF8Encoding(false);
+            return "";
+        }
+        byte[] raw = File.ReadAllBytes(path);
+        try {
+            UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
+            string text = strictUtf8.GetString(raw);
+            encoding = new UTF8Encoding(false);
+            return text;
+        } catch (DecoderFallbackException) {
+            encoding = Encoding.Default;
+            return encoding.GetString(raw);
+        }
+    }
     public string Install(string directory) {
         if (!Environment.Is64BitOperatingSystem) throw new IOException("Windows x64 is required.");
         directory = Path.GetFullPath(directory);
@@ -77,7 +93,8 @@ sealed class Payload : IDisposable {
         string backup = Path.Combine(directory, "IntelOIDN.previous");
         string init = Path.Combine(directory, "init.py");
         RejectLink(destination); RejectLink(backup); RejectLink(init);
-        string original = File.Exists(init) ? File.ReadAllText(init, Encoding.UTF8) : "";
+        Encoding initEncoding;
+        string original = ReadInitFile(init, out initEncoding);
         Regex marker = new Regex(@"^# IntelOIDN managed loader\r?\n.*?^# End IntelOIDN managed loader(?:\r?\n|$)", RegexOptions.Multiline | RegexOptions.Singleline);
         if (original.Contains("# IntelOIDN managed loader") && marker.Matches(original).Count != 1)
             throw new IOException("The existing IntelOIDN loader block is incomplete. Restore or review init.py first.");
@@ -109,7 +126,7 @@ sealed class Payload : IDisposable {
                     if (File.Exists(initBackup)) initBackup += "-" + Guid.NewGuid().ToString("N");
                     File.Copy(init, initBackup);
                 }
-                File.WriteAllText(tempInit, updated, new UTF8Encoding(false));
+                File.WriteAllText(tempInit, updated, initEncoding);
             }
             if (!identical) {
                 if (Directory.Exists(destination)) { Directory.Move(destination, backup); moved = true; }
@@ -142,18 +159,20 @@ static class Setup {
                 Application.SetCompatibleTextRenderingDefault(false);
                 using (Form form = new Form()) {
                     form.Text = "Intel OIDN for Nuke - Setup 0.1.3";
-                    form.ClientSize = new Size(610, 295);
+                    form.ClientSize = new Size(610, 325);
                     form.FormBorderStyle = FormBorderStyle.FixedDialog;
                     form.MaximizeBox = false;
                     form.StartPosition = FormStartPosition.CenterScreen;
                     Label title = new Label { Left = 22, Top = 20, Width = 560, Height = 32, Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 15), Text = "Intel Open Image Denoise for Nuke" };
-                    Label detail = new Label { Left = 24, Top = 63, Width = 555, Height = 46, Text = "Windows x64 | OIDN 2.5.1 | Nuke " + payload.Versions + "\nShared runtime. No extra Python or administrator access required." };
-                    Label label = new Label { Left = 24, Top = 117, Width = 550, Text = "Nuke user configuration folder" };
-                    TextBox folder = new TextBox { Left = 24, Top = 142, Width = 455, Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuke") };
-                    Button browse = new Button { Left = 489, Top = 140, Width = 94, Text = "Browse..." };
-                    Label status = new Label { Left = 24, Top = 180, Width = 555, Height = 45, Text = "Close Nuke before installation. Your existing settings will be preserved." };
-                    Button install = new Button { Left = 370, Top = 243, Width = 103, Height = 30, Text = "Install" };
-                    Button close = new Button { Left = 483, Top = 243, Width = 100, Height = 30, Text = "Close" };
+                    Label detail = new Label { Left = 24, Top = 63, Width = 555, Height = 42, Text = "Windows x64 | OIDN 2.5.1 | Nuke " + payload.Versions + "\nShared runtime. No extra Python or administrator access required." };
+                    Label label = new Label { Left = 24, Top = 113, Width = 550, Text = "Nuke user configuration folder" };
+                    TextBox folder = new TextBox { Left = 24, Top = 138, Width = 455, Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuke") };
+                    Button browse = new Button { Left = 489, Top = 136, Width = 94, Text = "Browse..." };
+                    ProgressBar progress = new ProgressBar { Left = 24, Top = 175, Width = 559, Height = 18, Minimum = 0, Maximum = 100, Value = 0, Style = ProgressBarStyle.Continuous };
+                    Label status = new Label { Left = 24, Top = 202, Width = 559, Height = 45, Text = "Close Nuke before installation. Your existing settings will be preserved." };
+                    Button install = new Button { Left = 370, Top = 270, Width = 103, Height = 30, Text = "Install" };
+                    Button close = new Button { Left = 483, Top = 270, Width = 100, Height = 30, Text = "Close" };
+                    form.AcceptButton = install;
                     bool busy = false;
                     browse.Click += delegate { using (FolderBrowserDialog dialog = new FolderBrowserDialog()) { dialog.SelectedPath = folder.Text; if (dialog.ShowDialog(form) == DialogResult.OK) folder.Text = dialog.SelectedPath; } };
                     close.Click += delegate { form.Close(); };
@@ -162,15 +181,38 @@ static class Setup {
                         string target = folder.Text;
                         if (string.IsNullOrWhiteSpace(target)) { MessageBox.Show(form, "Choose a configuration folder."); return; }
                         busy = true; install.Enabled = browse.Enabled = close.Enabled = folder.Enabled = false;
-                        status.Text = "Installing...";
+                        progress.Style = ProgressBarStyle.Marquee;
+                        progress.MarqueeAnimationSpeed = 30;
+                        status.ForeColor = SystemColors.ControlText;
+                        status.Font = form.Font;
+                        status.Text = "Installing plugin files and updating init.py...";
                         ThreadPool.QueueUserWorkItem(delegate {
                             string message; bool success;
-                            try { payload.Install(target); message = "Installed. Restart Nuke, then use Filter > Intel OIDN Denoise."; success = true; }
+                            try { payload.Install(target); message = "Installation complete! Restart Nuke, then use Filter > Intel OIDN Denoise."; success = true; }
                             catch (Exception e) { message = e.Message; success = false; }
-                            form.BeginInvoke(new Action(delegate { busy = false; install.Enabled = browse.Enabled = close.Enabled = folder.Enabled = true; status.Text = message; if (!success) MessageBox.Show(form, message, "Installation failed", MessageBoxButtons.OK, MessageBoxIcon.Error); }));
+                            form.BeginInvoke(new Action(delegate {
+                                busy = false;
+                                install.Enabled = browse.Enabled = close.Enabled = folder.Enabled = true;
+                                progress.Style = ProgressBarStyle.Continuous;
+                                progress.Value = success ? 100 : 0;
+                                if (success) {
+                                    status.ForeColor = Color.FromArgb(16, 124, 16);
+                                    status.Font = new Font(form.Font, FontStyle.Bold);
+                                    status.Text = message;
+                                    install.Text = "Reinstall";
+                                    close.Text = "Finish";
+                                    form.AcceptButton = close;
+                                    MessageBox.Show(form, "Installation complete!\n\nInstalled Nuke versions: " + payload.Versions + "\nTarget folder: " + target + "\n\nRestart Nuke, then use Filter > Intel OIDN Denoise.", "Intel OIDN for Nuke - Installed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                } else {
+                                    status.ForeColor = Color.FromArgb(180, 32, 32);
+                                    status.Font = form.Font;
+                                    status.Text = "Installation failed: " + message;
+                                    MessageBox.Show(form, message, "Installation failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                                }
+                            }));
                         });
                     };
-                    form.Controls.AddRange(new Control[] { title, detail, label, folder, browse, status, install, close });
+                    form.Controls.AddRange(new Control[] { title, detail, label, folder, browse, progress, status, install, close });
                     Application.Run(form);
                 }
             }
