@@ -91,9 +91,18 @@ jobs:
         run: |
           $process = Start-Process (Resolve-Path dist/IntelOIDN-Setup-0.1.1-Win64.exe).Path -PassThru
           try {
-            if (!$process.WaitForInputIdle(30000)) { throw 'Installer GUI did not become responsive' }
-            $process.Refresh()
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            do {
+              Start-Sleep -Milliseconds 250
+              $process.Refresh()
+            } while (!$process.HasExited -and $process.MainWindowHandle -eq 0 -and [DateTime]::UtcNow -lt $deadline)
             if ($process.HasExited -or $process.MainWindowHandle -eq 0) { throw 'Installer window did not open' }
+            if ($process.MainWindowTitle -notlike '*Setup 0.1.1*') { throw "Unexpected installer window: $($process.MainWindowTitle)" }
+          } catch {
+            Write-Output ('::error title=GUI startup::' + $_.Exception.Message)
+            $log = Join-Path $env:TEMP 'IntelOIDN-install-error.txt'
+            if (Test-Path $log) { Write-Output ('::error title=GUI details::' + ((Get-Content $log -Raw) -replace "`r?`n",'%0A')) }
+            exit 1
           } finally { if (!$process.HasExited) { Stop-Process -Id $process.Id } }
       - name: Publish installer preview
         shell: pwsh
