@@ -4,10 +4,12 @@ A new Nuke plugin built around **Open Image Denoise 2.5.1**. Derived from
 [Mateusz Wojt's NukeCGDenoiser](https://github.com/yoonal/NukeCGDenoiser), retaining
 its MIT attribution. This is an independent project, not an official Intel product.
 
-**Development preview, not a shipping binary.** The standalone CPU core builds and
-passes tests. The Nuke adapter has not been compiled or loaded: a compatible Nuke
-SDK, its CMake integration and licensed runtime are still required. No ready-to-use
-plugin installer is published yet. Windows and Linux core/installer CI passed; GPU backends, macOS, and actual Nuke loading remain untested.
+**Development preview.** Actual Windows DLLs have been compiled against Nuke
+15.1v7 and 17.0v1 official SDKs. Both native build pipelines passed core tests,
+ZIP packaging and installation/reinstallation checks. These checks use host Python;
+loading and rendering inside licensed Nuke, and the Nuke-Python launcher, still need
+runtime validation. GPU backends and macOS remain untested. Preview packages do
+not include a Nuke application, SDK, or an extra Python runtime.
 
 **First release targets: Windows x86_64 + Nuke 15.1 and Nuke 17.0 (separate binaries).** Windows and Linux CPU core tests are development validation, not proof of Nuke adapter compatibility.
 
@@ -46,8 +48,7 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 For the Nuke adapter add `-DION_BUILD_NUKE=ON -DNUKE_ROOT=/path/to/Nuke`.
 A local FindNuke module locates the NDK headers and DDImage library. Use the compiler/standard-library ABI required by your Nuke version.
-The repository's upstream `ghcr.io/mateuszwojt/nukedockerbuild:15.1-linux` image
-returned unauthorized during setup; access is not bundled with this source.
+The manual Windows package workflow obtains SDK files from official Foundry installers, builds DLLs, and bundles OIDN. Proprietary SDK files are excluded from plugin packages. Local builds can use an existing Nuke SDK.
 
 ## Release packaging (maintainers)
 
@@ -92,3 +93,5 @@ See [validation status](docs/VALIDATION.md) for release blockers.
 ## Automated validation
 
 [Windows and Linux core checks passed](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47284179518) for implementation commit `3bb30e3`. Both jobs build the CPU core and execute the installer/packaging contract tests. They do not compile the Nuke adapter or certify Nuke 15.1/17.0 compatibility.
+
+[中文安装说明](docs/INSTALL.zh-CN.md) · [Windows package builds](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/workflows/windows-package.yml)

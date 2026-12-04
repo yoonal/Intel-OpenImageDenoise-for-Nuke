@@ -12,8 +12,7 @@ User-selected shipping targets: Windows x86_64, Nuke 15.1 and Nuke 17 (initially
 - Licensed Nuke 15.1 and Nuke 17.0 runtimes for integration and representative image tests.
 
 Use those prerequisites to configure `ION_BUILD_NUKE=ON`, compile and run the
-release gates in VALIDATION.md. Neither a Windows binary nor an integration test
-result is currently available. The Linux compiler cannot validate Windows ABI.
+release gates in VALIDATION.md. Windows DLLs have now been compiled in CI against both official SDKs. Native Nuke runtime loading/rendering remains unverified. See package workflow results and VALIDATION.md.
 
 ## User experience of the planned package
 
@@ -32,8 +31,8 @@ launcher. Do not ship an installer containing an untested or placeholder DLL.
 
 ## Current external blockers
 
-- Upstream Nuke 15.1 build image access returned unauthorized. Provide an authorized
-  NDK/build environment, not credentials in chat.
+- There is no licensed Nuke runtime in CI for node loading/render verification.
+- The Windows package workflow extracts SDK files from official Foundry installers; it no longer depends on the upstream private build image.
 
 ## Build commands
 

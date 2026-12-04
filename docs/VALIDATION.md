@@ -7,11 +7,11 @@ Validated in Linux x86_64 cloud environment with GCC 14.2, CMake 3.31.6 and offi
   mix=0 exact bypass, signed residual, invalid dimensions, normal without albedo,
   mismatched guide size, cancellation before execution, NaN rejection: 13 scenarios, including actual noise reduction and half-mix output.
 - Installer: initial install, identical reinstall, upgrade backup, checksum tampering,
-  wrong Nuke version, path traversal, rollback on init backup conflict: 9 tests, including version coexistence, backup preservation and synthetic packaging contract checks.
+  wrong Nuke version, path traversal, rollback on init backup conflict: 11 tests, including version coexistence, backup preservation and synthetic packaging contract checks.
 
 Outstanding release gates (do not distribute as a validated Nuke binary):
 
-1. Compile adapter using real NDK with the bundled FindNuke module; resolve any version-specific SDK API differences.
+1. Completed: compile adapter using real Windows Nuke 15.1v7 and 17.0v1 SDKs; native packages passed installation/reinstallation checks.
 2. Load in supported Nuke; render RGB/RGBA, arbitrary AOVs, negative/nonzero image
    origins, cropped bounding boxes, proxy formats and disconnected guide inputs.
 3. Verify alpha/channel passthrough and error/cancellation behavior during rendering.
@@ -26,4 +26,16 @@ No synthetic NDK stubs or fake plugin binaries are used to claim readiness.
 
 ## CI evidence
 
-Implementation commit `3bb30e3`: [run 47284179518](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47284179518) completed successfully on Windows and Ubuntu. Both jobs ran the core build/CTest and all 9 Python installer/packaging tests, with native command exit statuses propagated. Windows runtime search used the official OIDN bin directory. This verifies Windows core compilation and execution; the proprietary Nuke adapter is excluded. Packaging tests use synthetic fixtures and do not validate DLL loading.
+Implementation commit `3bb30e3`: [run 47284179518](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47284179518) completed successfully on Windows and Ubuntu. Both jobs ran the core build/CTest and the Python installer/packaging tests, with native command exit statuses propagated. Windows runtime search used the official OIDN bin directory. This verifies Windows core compilation and execution; the proprietary Nuke adapter is excluded. Packaging tests use synthetic fixtures and do not validate DLL loading.
+
+## Native preview evidence
+
+- Nuke 15.1v7: [run 47287178794](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47287178794) succeeded.
+- Nuke 17.0v1: [run 47287344278](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47287344278) succeeded.
+- The real Nuke 15.1 package was downloaded and verified locally: ZIP checksum,
+  all 32 manifest file hashes, and AMD64 PE DLL header. No Python executable is bundled.
+- Later packaging pins Visual Studio 2022 explicitly; previous successful native
+  builds used the moving windows-latest toolchain. Consult the latest run for the
+  specific downloaded binary.
+- Installer GUI entry-point tests simulate the nuke module; they do not constitute
+  a real Nuke GUI test. Runtime node behavior and launcher licensing remain unverified.
