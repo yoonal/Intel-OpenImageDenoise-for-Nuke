@@ -18,7 +18,7 @@ validated in licensed Nuke; successful SDK builds do not prove every host scenar
 | 16.0 | 16.0v2 | Passed |
 | 16.1 | 16.1v3 | Passed |
 | 17.0 | 17.0v1 | Passed (retained validated DLL) |
-| 17.1 | User supplied 17.1v3 headers and DDImage.lib | Pending SDK transfer/build; not in the current EXE |
+| 17.1 | User supplied 17.1v3 headers and DDImage.lib | Passed; included in 0.1.3 |
 
 [Six-version matrix build](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47293438150)
 passed all six new targets with fail-fast disabled and maximum parallelism three.
@@ -37,3 +37,7 @@ checksum-verified, non-public draft release assets, then are removed after use.
 Never publish SDK draft releases or include SDK headers/import libraries in final
 plugin artifacts. The current cloud network policy must permit uploads.github.com
 before SDK asset upload can succeed. A draft network change does not apply itself.
+
+## 0.1.3 final preview
+
+[17.1 native build 47298318440](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47298318440) and [nine-version EXE build 47298610684](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47298610684) passed. The downloaded EXE SHA256 and embedded file hashes were verified, including plugins/17.1/IntelOIDNDenoise.dll. All 30 temporary private SDK draft inputs were deleted after compilation. Actual licensed Nuke rendering remains unverified.
