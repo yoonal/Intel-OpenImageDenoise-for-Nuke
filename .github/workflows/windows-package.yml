@@ -70,7 +70,7 @@ jobs:
           cmake --build build --config Release --parallel 4 2>&1 | Tee-Object -FilePath compile.log
           $buildResult = $LASTEXITCODE
           if ($buildResult) {
-            $diagnostic = ((Get-Content compile.log -Tail 60) -join '%0A').Replace('%','%25').Replace('%250A','%0A')
+            $diagnostic = ((Get-Content compile.log | Where-Object { $_ -match 'error [A-Z][0-9]|fatal error|LINK : fatal' }) -join '%0A').Replace('%','%25').Replace('%250A','%0A')
             Write-Output "::error title=Native compilation failed::$diagnostic"
             exit $buildResult
           }

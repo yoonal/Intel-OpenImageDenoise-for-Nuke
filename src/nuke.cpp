@@ -31,10 +31,10 @@ public:
   Double_knob(f,&mix_,"mix","Denoise mix"); SetRange(f,0,1);
   Bool_knob(f,&residual_,"residual","Show removed noise");
   Tooltip(f,"Signed original minus denoised RGB, independent of mix. Alpha passes through.");
-  Tab_knob(f,"guides_tab","Guides");
+  Tab_knob(f,"Guides");
   Enumeration_knob(f,&guidance_,guidance,"guidance","Guide processing");
   Tooltip(f,"Connect optional albedo and normal inputs at the beauty format. Normal requires albedo. Prefilter is recommended for noisy render passes.");
-  Tab_knob(f,"performance_tab","Performance");
+  Tab_knob(f,"Performance");
   Enumeration_knob(f,&device_,devices,"device","Compute device");
   Tooltip(f,"An unavailable device reports an error. No silent fallback. GPU backends require matching OIDN modules and drivers.");
   Int_knob(f,&threads_,"threads","CPU threads");
@@ -45,7 +45,8 @@ public:
  void _validate(bool) {copy_info();}
  void getRequests(const Box& box,const ChannelSet& channels,int count,RequestOutput&)const {
   input0().request(box,channels,count);
-  for(int i=0;i<node_inputs();++i) if(input(i)) input(i)->request(input(i)->info().format(),channels|Mask_RGB,count);
+  ChannelSet requested(channels); requested += Mask_RGB;
+  for(int i=0;i<node_inputs();++i) if(input(i)) input(i)->request(input(i)->info().format(),requested,count);
  }
  void renderStripe(ImagePlane& plane) {
   std::lock_guard<std::mutex> lock(mutex_);
