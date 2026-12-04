@@ -1,0 +1,62 @@
+name: Prepare preview download
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Windows Nuke package run ID
+        required: true
+      nuke:
+        type: choice
+        description: Package target
+        options: ['15.1', '17.0']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN: ${{ inputs.run_id }}
+      TARGET_NUKE: ${{ inputs.nuke }}
+    steps:
+      - name: Validate source build
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" > run.json
+          python3 - <<'PY'
+          import json, os
+          run = json.load(open('run.json'))
+          assert run['conclusion'] == 'success', 'Build did not pass'
+          assert run['path'] == '.github/workflows/windows-package.yml', 'Unexpected workflow'
+          assert run['head_branch'] == 'main', 'Expected main branch'
+          assert run['head_repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          name: IntelOIDN-Nuke${{ inputs.nuke }}-Windows
+          path: packages
+      - name: Verify release archive
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, zipfile
+          for path in pathlib.Path('packages').glob('*.zip'):
+              with zipfile.ZipFile(path) as archive:
+                  manifest = json.loads(archive.read('IntelOIDN/manifest.json'))
+                  assert manifest['nuke'] == os.environ['TARGET_NUKE']
+                  assert 'IntelOIDNDenoise.dll' in manifest['files']
+                  for name, digest in manifest['files'].items():
+                      assert hashlib.sha256(archive.read('IntelOIDN/' + name)).hexdigest() == digest, name
+                  binary = archive.read('IntelOIDN/IntelOIDNDenoise.dll')
+                  assert binary[:2] == b'MZ', 'Missing native Windows binary'
+              path.with_suffix('.zip.sha256').write_text(hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + path.name + '\n')
+          PY
+      - name: Attach to draft preview (not publicly published)
+        run: |
+          set -euo pipefail
+          if ! gh release view v0.1.0-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v0.1.0-preview --repo "$GITHUB_REPOSITORY" --draft --prerelease --title 'Intel OIDN for Nuke 0.1.0 preview' --notes 'Windows development preview. Built against real Nuke SDKs with OIDN 2.5.1; core tests and installation checks pass. Nuke runtime rendering still requires user validation. Uses Nuke embedded Python for installation; no extra Python runtime is bundled. SDK and Nuke application are not included.'
+          fi
+          gh release upload v0.1.0-preview packages/* --repo "$GITHUB_REPOSITORY" --clobber
