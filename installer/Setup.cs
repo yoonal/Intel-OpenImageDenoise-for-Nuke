@@ -88,7 +88,7 @@ sealed class Payload : IDisposable {
         }
         if (identical && updated == original) return destination;
         if (!identical && Directory.Exists(destination) && Directory.Exists(backup))
-            throw new IOException("A rollback backup already exists: " + backup + ". Move it to a safe location before upgrading again.");
+            backup += "-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
         string stage = Path.Combine(directory, ".inteloidn-stage-" + Guid.NewGuid().ToString("N"));
         string tempInit = Path.Combine(directory, ".inteloidn-init-" + Guid.NewGuid().ToString("N"));
         bool moved = false, installed = false;
@@ -141,7 +141,7 @@ static class Setup {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 using (Form form = new Form()) {
-                    form.Text = "Intel OIDN for Nuke - Setup 0.1.2";
+                    form.Text = "Intel OIDN for Nuke - Setup 0.1.3";
                     form.ClientSize = new Size(610, 295);
                     form.FormBorderStyle = FormBorderStyle.FixedDialog;
                     form.MaximizeBox = false;
