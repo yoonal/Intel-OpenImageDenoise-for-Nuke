@@ -37,7 +37,12 @@ jobs:
             if ($proc.ExitCode -notin @(0,3010)) { throw "SDK extraction failed: $($proc.ExitCode)" }
             $header = Get-ChildItem $target -Recurse -Filter PlanarIop.h | Where-Object { $_.Directory.Name -eq 'DDImage' } | Select-Object -First 1
             if (!$header) { throw 'NDK headers not found in official installer' }
-            $root = $header.Directory.Parent.Parent.FullName
+            $library = Get-ChildItem $target -Recurse -Filter DDImage.lib | Select-Object -First 1
+            if (!$library) { $library = Get-ChildItem $target -Recurse -Filter libDDImage.lib | Select-Object -First 1 }
+            if (!$library) { throw 'DDImage import library missing in official installation' }
+            $root = $library.Directory.FullName
+            "NUKE_INCLUDE=$($header.Directory.Parent.FullName)" >> $env:GITHUB_ENV
+            "NUKE_LIBRARY=$($library.FullName)" >> $env:GITHUB_ENV
             "NUKE_ROOT=$root" >> $env:GITHUB_ENV
             "NUKE_PATCH=$patch" >> $env:GITHUB_ENV
           } catch {
@@ -60,7 +65,7 @@ jobs:
       - name: Compile plugin and run core tests
         shell: pwsh
         run: |
-          cmake -S . -B build "-DNUKE_ROOT=$env:NUKE_ROOT" "-DCMAKE_PREFIX_PATH=$env:OIDN_ROOT" -DION_BUILD_NUKE=ON 2>&1 | Tee-Object -FilePath configure.log
+          cmake -S . -B build "-DNUKE_ROOT=$env:NUKE_ROOT" "-DNuke_INCLUDE_DIR=$env:NUKE_INCLUDE" "-DNuke_DDImage_LIBRARY=$env:NUKE_LIBRARY" "-DCMAKE_PREFIX_PATH=$env:OIDN_ROOT" -DION_BUILD_NUKE=ON 2>&1 | Tee-Object -FilePath configure.log
           $configureResult = $LASTEXITCODE
           if ($configureResult) {
             $diagnostic = ((Get-Content configure.log -Tail 50) -join '%0A').Replace('%','%25').Replace('%250A','%0A')
