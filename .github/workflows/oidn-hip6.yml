@@ -1,0 +1,93 @@
+name: Build OIDN 2.5.1 HIP6 Module (Windows)
+on:
+  push:
+    paths:
+      - '.github/workflows/oidn-hip6.yml'
+  workflow_dispatch:
+
+jobs:
+  build-hip6:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja and CMake tools
+        shell: pwsh
+        run: |
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          "VS_PATH=$vsPath" >> $env:GITHUB_ENV
+
+      - name: Download and install AMD HIP SDK 6.4.2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:RUNNER_TEMP 'amd-hip-6.4.2.exe'
+          curl.exe --fail --location --retry 2 -e "https://www.amd.com/" "https://download.amd.com/developer/eula/rocm-hub/AMD-Software-PRO-Edition-25.Q3-Win10-Win11-For-HIP.exe" -o $exe
+          if ($LASTEXITCODE) { throw "Download failed: $LASTEXITCODE" }
+          $extract = Join-Path $env:RUNNER_TEMP 'hip-extract'
+          7z x $exe "-o$extract" -y | Out-Null
+          $msi = Get-ChildItem $extract -Recurse -Filter '*HIP*.msi' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) {
+            Write-Host "Installing HIP MSI: $($msi.FullName)"
+            $proc = Start-Process msiexec.exe -ArgumentList @('/i', "`"$($msi.FullName)`"", '/qn', '/norestart') -Wait -PassThru
+            if ($proc.ExitCode -notin @(0, 3010)) { throw "MSI install failed: $($proc.ExitCode)" }
+          } else {
+            Write-Host "Running AMD installer silently..."
+            $proc = Start-Process $exe -ArgumentList @('-install') -Wait -PassThru
+            if ($proc.ExitCode -notin @(0, 3010)) { throw "Installer failed: $($proc.ExitCode)" }
+          }
+          Remove-Item $exe -Force -ErrorAction SilentlyContinue
+          Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
+          $hipPath = [Environment]::GetEnvironmentVariable('HIP_PATH', 'Machine')
+          if (!$hipPath) {
+            $candidate = Get-ChildItem 'C:\Program Files\AMD\ROCm' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+            if ($candidate) { $hipPath = $candidate.FullName }
+          }
+          if (!$hipPath -or !(Test-Path $hipPath)) { throw 'HIP_PATH not found after installation' }
+          Write-Host "HIP_PATH=$hipPath"
+          "HIP_PATH=$hipPath" >> $env:GITHUB_ENV
+          Get-ChildItem (Join-Path $hipPath 'bin') -Filter 'amdhip64*.dll' | Select-Object Name, Length
+
+      - name: Clone OIDN 2.5.1 source
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v2.5.1 --recursive https://github.com/RenderKit/oidn.git oidn-src
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build OpenImageDenoise_device_hip.dll (HIP 6)
+        shell: cmd
+        run: |
+          call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat"
+          set "PATH=%HIP_PATH%\bin;%PATH%"
+          cmake -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl ^
+            -DOIDN_DEVICE_CPU=OFF ^
+            -DOIDN_DEVICE_SYCL=OFF ^
+            -DOIDN_DEVICE_CUDA=OFF ^
+            -DOIDN_DEVICE_HIP=ON ^
+            -DOIDN_APPS=OFF ^
+            -S oidn-src -B oidn-build
+          if errorlevel 1 exit /b %errorlevel%
+          cmake --build oidn-build --target OpenImageDenoise_device_hip --parallel 4
+          if errorlevel 1 exit /b %errorlevel%
+
+      - name: Verify amdhip64_6.dll linkage and stage artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dll = Get-ChildItem oidn-build -Recurse -Filter OpenImageDenoise_device_hip.dll | Select-Object -First 1
+          if (!$dll) { throw 'OpenImageDenoise_device_hip.dll not found in build output' }
+          cmd /c "call `"$env:VS_PATH\VC\Auxiliary\Build\vcvars64.bat`" >nul && dumpbin /dependents `"$($dll.FullName)`""
+          New-Item -ItemType Directory dist -Force | Out-Null
+          Copy-Item $dll.FullName dist/OpenImageDenoise_device_hip.dll
+          $hash = (Get-FileHash dist/OpenImageDenoise_device_hip.dll -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText('dist/OpenImageDenoise_device_hip.dll.sha256', "$hash  OpenImageDenoise_device_hip.dll`n")
+          Write-Host "Built OpenImageDenoise_device_hip.dll ($($dll.Length) bytes), SHA256=$hash"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oidn-hip6-win64
+          path: |
+            dist/OpenImageDenoise_device_hip.dll
+            dist/OpenImageDenoise_device_hip.dll.sha256
