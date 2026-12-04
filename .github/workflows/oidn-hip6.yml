@@ -28,16 +28,17 @@ jobs:
             if ($LASTEXITCODE) { throw "Download failed: $LASTEXITCODE" }
             $extract = Join-Path $env:RUNNER_TEMP 'hip-extract'
             7z x $exe "-o$extract" -y | Out-Null
-            $msis = Get-ChildItem $extract -Recurse -Filter '*.msi' -ErrorAction SilentlyContinue
-            Write-Host "Extracted MSIs: $($msis.Name -join ', ')"
-            $msi = $msis | Where-Object { $_.Name -match 'HIP|ROCm' } | Select-Object -First 1
-            if ($msi) {
-              Write-Host "Installing HIP MSI: $($msi.FullName)"
-              $log = Join-Path $env:RUNNER_TEMP 'hip-msi.log'
-              $proc = Start-Process msiexec.exe -ArgumentList @('/i', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
-              if ($proc.ExitCode -notin @(0, 3010)) {
-                $tail = if (Test-Path $log) { (Get-Content $log -Tail 25) -join '%0A' } else { '' }
-                throw "MSI install failed ($($proc.ExitCode)): $tail"
+            $msis = Get-ChildItem $extract -Recurse -Filter '*.msi' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'HIP|ROCm' } | Sort-Object FullName
+            Write-Host "Matched MSIs: $($msis.FullName -join ', ')"
+            if ($msis) {
+              foreach ($msi in $msis) {
+                Write-Host "Installing MSI: $($msi.FullName)"
+                $log = Join-Path $env:RUNNER_TEMP ("hip-msi-" + $msi.BaseName + ".log")
+                $proc = Start-Process msiexec.exe -ArgumentList @('/i', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "`"$log`"") -Wait -PassThru
+                if ($proc.ExitCode -notin @(0, 3010)) {
+                  $tail = if (Test-Path $log) { (Get-Content $log -Tail 20) -join '%0A' } else { '' }
+                  throw "MSI $($msi.Name) failed ($($proc.ExitCode)): $tail"
+                }
               }
             } else {
               Write-Host "No HIP MSI found; running AMD installer silently..."
@@ -48,14 +49,17 @@ jobs:
                 throw "Installer failed ($($proc.ExitCode)): $tail"
               }
             }
-            Remove-Item $exe -Force -ErrorAction SilentlyContinue
-            Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
             $hipPath = [Environment]::GetEnvironmentVariable('HIP_PATH', 'Machine')
             if (!$hipPath) {
               $candidate = Get-ChildItem 'C:\Program Files\AMD\ROCm' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
               if ($candidate) { $hipPath = $candidate.FullName }
             }
-            if (!$hipPath -or !(Test-Path $hipPath)) { throw 'HIP_PATH not found after installation' }
+            if (!$hipPath -or !(Test-Path (Join-Path $hipPath 'bin'))) {
+              $allMsis = (Get-ChildItem $extract -Recurse -Filter '*.msi' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName) -join '; '
+              throw "HIP bin not found at '$hipPath'. All extracted MSIs: $allMsis"
+            }
+            Remove-Item $exe -Force -ErrorAction SilentlyContinue
+            Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
             Write-Host "HIP_PATH=$hipPath"
             "HIP_PATH=$hipPath" >> $env:GITHUB_ENV
             Get-ChildItem (Join-Path $hipPath 'bin') -Filter 'amdhip64*.dll' | Select-Object Name, Length
