@@ -1,0 +1,64 @@
+"""Build a compact payload from verified native packages. Runtime is stored once."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import struct
+import zipfile
+
+
+def build(sources, output):
+    files, versions, origins = {}, [], {}
+    for source in sources:
+        source = Path(source)
+        with zipfile.ZipFile(source) as archive:
+            manifest = json.loads(archive.read('IntelOIDN/manifest.json'))
+            if manifest['system'] != 'Windows' or manifest['arch'] != 'x86_64' or manifest['oidn'] != '2.5.1':
+                raise ValueError('Incompatible native package')
+            for name, digest in manifest['files'].items():
+                data = archive.read('IntelOIDN/' + name)
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise ValueError('Corrupt source package: ' + name)
+            version = manifest['nuke']
+            if version in versions:
+                raise ValueError('Duplicate Nuke version')
+            versions.append(version)
+            origins[version] = hashlib.sha256(source.read_bytes()).hexdigest()
+            binary = archive.read('IntelOIDN/IntelOIDNDenoise.dll')
+            offset = struct.unpack_from('<I', binary, 60)[0]
+            if binary[:2] != b'MZ' or binary[offset:offset+4] != b'PE\0\0' or struct.unpack_from('<H', binary, offset+4)[0] != 0x8664:
+                raise ValueError('Expected real Windows AMD64 plugin')
+            files['plugins/' + version + '/IntelOIDNDenoise.dll'] = binary
+            files['plugins/' + version + '/menu.py'] = archive.read('IntelOIDN/menu.py')
+            files['plugins/' + version + '/init.py'] = (
+                'import os\n'
+                'if os.name == "nt" and hasattr(os, "add_dll_directory"):\n'
+                '    _ion_runtime = os.add_dll_directory(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "lib")))\n'
+            ).encode()
+            for name in manifest['files']:
+                if (name.startswith('lib/') and name.lower().endswith('.dll')) or (name.startswith('licenses/') and name.lower().endswith('.txt')) or name == 'LICENSE':
+                    data = archive.read('IntelOIDN/' + name)
+                    if name in files and files[name] != data:
+                        raise ValueError('Shared runtime differs: ' + name)
+                    files[name] = data
+    if not versions:
+        raise ValueError('No native packages')
+    metadata = dict(version='0.1.1', oidn='2.5.1', system='Windows', arch='x86_64',
+                    supported_nuke=sorted(versions), sources=origins,
+                    files={name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+        archive.writestr('manifest.json', json.dumps(metadata, indent=2))
+    print('Payload:', output.stat().st_size, 'bytes; Nuke:', ', '.join(sorted(versions)))
+    return metadata
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('sources', nargs='+')
+    parser.add_argument('--output', required=True)
+    args = parser.parse_args()
+    build(args.sources, args.output)

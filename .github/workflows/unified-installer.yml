@@ -1,0 +1,105 @@
+name: Unified Windows EXE installer
+on:
+  workflow_dispatch:
+    inputs:
+      nuke171_run:
+        description: Optional successful Nuke 17.1 native build run
+        required: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  installer:
+    runs-on: windows-2022
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Obtain verified native packages
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory native -Force
+          gh release download v0.1.0-preview --repo $env:GITHUB_REPOSITORY --pattern 'IntelOIDN-0.1.0-Nuke*-Windows-x86_64.zip' --dir native
+          exit $LASTEXITCODE
+      - uses: actions/download-artifact@v4
+        if: inputs.nuke171_run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.nuke171_run }}
+          name: IntelOIDN-Nuke17.1-Windows
+          path: native
+      - name: Build compact shared payload and native EXE
+        shell: pwsh
+        run: |
+          $sources = @(Get-ChildItem native -Filter *.zip | ForEach-Object { $_.FullName })
+          python tools/unified_payload.py @sources --output dist/payload.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          & $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /win32manifest:installer/app.manifest /out:dist/IntelOIDN-Setup-0.1.1-Win64.exe /resource:dist/payload.zip,IntelOIDN.payload.zip /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Core.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll installer/Setup.cs 2>&1 | Tee-Object compiler.log
+          $result = $LASTEXITCODE
+          if ($result) {
+            $detail = (Get-Content compiler.log -Tail 40) -join '%0A'
+            Write-Output "::error title=EXE compiler::$detail"
+            exit $result
+          }
+      - name: Exercise actual EXE installation, repeat install and migration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            $exe = (Resolve-Path dist/IntelOIDN-Setup-0.1.1-Win64.exe).Path
+            $nukeUserDir = Join-Path $env:RUNNER_TEMP 'Nuke user test/.nuke'
+            New-Item -ItemType Directory $nukeUserDir -Force
+            [IO.File]::WriteAllText((Join-Path $nukeUserDir 'init.py'), "# user configuration`n")
+            foreach ($attempt in 1..2) {
+              $process = Start-Process $exe -ArgumentList @('--install-to', "`"$nukeUserDir`"") -PassThru -Wait
+              if ($process.ExitCode) { throw "Install attempt $attempt exited $($process.ExitCode)" }
+            }
+            if (Test-Path "$nukeUserDir/IntelOIDN.previous") { throw 'Repeated identical install created a backup' }
+            python installer/verify_install.py "$nukeUserDir"
+            if ($LASTEXITCODE) { throw 'Installed files failed verification' }
+            $migration = Join-Path $env:RUNNER_TEMP 'Nuke migration test/.nuke'
+            New-Item -ItemType Directory "$migration/IntelOIDN/17.0" -Force
+            [IO.File]::WriteAllText("$migration/IntelOIDN/17.0/keep.txt", 'legacy installation')
+            [IO.File]::WriteAllText("$migration/init.py", "# user before`n# IntelOIDN managed loader`npass`n# End IntelOIDN managed loader`n# user after`n")
+            $process = Start-Process $exe -ArgumentList @('--install-to', "`"$migration`"") -PassThru -Wait
+            if ($process.ExitCode) { throw 'Migration failed' }
+            if (!(Test-Path "$migration/IntelOIDN.previous/17.0/keep.txt")) { throw 'Legacy files not preserved' }
+            if (!((Get-Content "$migration/init.py" -Raw).Contains('# user after'))) { throw 'User settings lost' }
+            $blocked = Join-Path $env:RUNNER_TEMP 'Nuke rollback conflict/.nuke'
+            New-Item -ItemType Directory "$blocked/IntelOIDN", "$blocked/IntelOIDN.previous" -Force
+            [IO.File]::WriteAllText("$blocked/init.py", '# keep exactly')
+            $process = Start-Process $exe -ArgumentList @('--install-to', "`"$blocked`"") -PassThru -Wait
+            if ($process.ExitCode -eq 0) { throw 'Unsafe backup overwrite was accepted' }
+            if ((Get-Content "$blocked/init.py" -Raw) -ne '# keep exactly') { throw 'Failed install changed settings' }
+          } catch {
+            Write-Output ('::error title=Native installer test::' + $_.Exception.Message)
+            $log = Join-Path $env:TEMP 'IntelOIDN-install-error.txt'
+            if (Test-Path $log) { Write-Output ('::error title=Native installer details::' + ((Get-Content $log -Raw) -replace "`r?`n",'%0A')) }
+            exit 1
+          }
+      - name: Check GUI opens
+        shell: pwsh
+        run: |
+          $process = Start-Process (Resolve-Path dist/IntelOIDN-Setup-0.1.1-Win64.exe).Path -PassThru
+          try {
+            if (!$process.WaitForInputIdle(30000)) { throw 'Installer GUI did not become responsive' }
+            $process.Refresh()
+            if ($process.HasExited -or $process.MainWindowHandle -eq 0) { throw 'Installer window did not open' }
+          } finally { if (!$process.HasExited) { Stop-Process -Id $process.Id } }
+      - name: Publish installer preview
+        shell: pwsh
+        run: |
+          $file = Get-Item dist/IntelOIDN-Setup-0.1.1-Win64.exe
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText($file.FullName + '.sha256', "$hash  $($file.Name)`n")
+          gh release view v0.1.1-preview --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE) {
+            gh release create v0.1.1-preview --repo $env:GITHUB_REPOSITORY --prerelease --title '0.1.1 preview - compact Windows EXE installer' --notes 'Native Windows x64 installer. No PowerShell scripts, no bundled Python, no Nuke process needed for installation. OIDN runtime is shared across included Nuke plugin versions. Existing settings and old plugin installation are backed up. See installer screen for the exact included Nuke versions; unsupported versions are not substituted. Plugin rendering remains a development preview.'
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          gh release upload v0.1.1-preview dist/IntelOIDN-Setup-0.1.1-Win64.exe dist/IntelOIDN-Setup-0.1.1-Win64.exe.sha256 --repo $env:GITHUB_REPOSITORY --clobber
+          exit $LASTEXITCODE
