@@ -98,12 +98,12 @@ jobs:
             $zip = Get-ChildItem dist -Filter *.zip | Select-Object -First 1
             Expand-Archive $zip.FullName installer-smoke
             $package = (Resolve-Path installer-smoke/IntelOIDN).Path
-            $home = Join-Path $env:RUNNER_TEMP 'test-nuke-home'
-            python "$package/install.py" --package $package --nuke-home $home 2>&1 | Tee-Object -FilePath install.log -Append
+            $nukeUserDir = Join-Path $env:RUNNER_TEMP 'test-nuke-home'
+            python "$package/install.py" --package $package --nuke-home $nukeUserDir 2>&1 | Tee-Object -FilePath install.log -Append
             if ($LASTEXITCODE) { throw 'Installer failed; see details above' }
-            python "$package/install.py" --package $package --nuke-home $home 2>&1 | Tee-Object -FilePath install.log -Append
+            python "$package/install.py" --package $package --nuke-home $nukeUserDir 2>&1 | Tee-Object -FilePath install.log -Append
             if ($LASTEXITCODE) { throw 'Installer failed; see details above' }
-            if (!(Test-Path "$home/IntelOIDN/${{ inputs.nuke }}/IntelOIDNDenoise.dll")) { throw 'Installed plugin missing' }
+            if (!(Test-Path "$nukeUserDir/IntelOIDN/${{ inputs.nuke }}/IntelOIDNDenoise.dll")) { throw 'Installed plugin missing' }
           } catch {
             Write-Output ('::error title=Installation smoke failure::' + $_.Exception.Message)
             if (Test-Path install.log) {
