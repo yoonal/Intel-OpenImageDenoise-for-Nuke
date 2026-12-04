@@ -84,11 +84,11 @@ class InstallerTests(unittest.TestCase):
     def test_nuke_gui_rejects_wrong_host_version(self):
         script = self.package / 'install.py'
         shutil.copy2(Path(installer.__file__), script)
-        host = SimpleNamespace(GUI=True, NUKE_VERSION_MAJOR=17, NUKE_VERSION_MINOR=0)
+        host = SimpleNamespace(GUI=True, NUKE_VERSION_MAJOR=17, NUKE_VERSION_MINOR=1, message=mock.Mock())
         with mock.patch.dict(sys.modules, {'nuke': host}), mock.patch('pathlib.Path.home', return_value=self.root):
-            with self.assertRaises(SystemExit) as error:
-                runpy.run_path(str(script), run_name='__main__')
-        self.assertEqual(error.exception.code, 1)
+            runpy.run_path(str(script), run_name='__main__')
+        host.message.assert_called_once()
+        self.assertIn('running 17.1', host.message.call_args[0][0])
         self.assertFalse((self.home / 'IntelOIDN').exists())
 
     def test_checksum_rejected_before_mutation(self):

@@ -24,7 +24,7 @@ jobs:
           try {
             $ErrorActionPreference = 'Stop'
             $version = '${{ inputs.nuke }}'
-            $patch = @{ '15.1'='15.1v7'; '17.0'='17.0v1'; '17.1'='17.1v1' }[$version]
+            $patch = @{ '15.1'='15.1v7'; '17.0'='17.0v1'; '17.1'='17.1v3' }[$version]
             $url = "https://thefoundry.s3.amazonaws.com/products/nuke/releases/$patch/Nuke$patch-win-x86_64.zip"
             curl.exe --fail --location --connect-timeout 30 --max-time 900 --retry 2 $url -o nuke.zip
             if ($LASTEXITCODE) { throw "Official Nuke download unavailable: $url" }

@@ -114,4 +114,9 @@ if __name__ == '__main__':
         print('Installed:', install(args.package, args.nuke_home, version))
         print('Restart Nuke, then select Filter > Intel OIDN Denoise.')
     except Exception as exc:
-        parser.exit(1, 'Installation failed: ' + str(exc) + '\n')
+        message = 'Installation failed: ' + str(exc)
+        if nuke is not None and getattr(nuke, 'GUI', False):
+            print(message)
+            nuke.message(message)
+        else:
+            parser.exit(1, message + '\n')
