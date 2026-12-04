@@ -7,8 +7,14 @@ on:
         description: Nuke target
         options: ['expand', '14.0', '14.1', '15.0', '15.1', '15.2', '16.0', '16.1', '17.0', '17.1']
         default: '15.1'
+      sdk_release:
+        description: Optional private draft release containing NukeSDK.zip
+        required: false
+      sdk_sha256:
+        description: SHA256 of the optional SDK archive
+        required: false
 permissions:
-  contents: read
+  contents: write
 jobs:
   targets:
     runs-on: ubuntu-latest
@@ -34,6 +40,10 @@ jobs:
         nuke: ${{ fromJSON(needs.targets.outputs.versions) }}
     runs-on: windows-2022
     timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SDK_INPUT_RELEASE: ${{ inputs.sdk_release }}
+      SDK_INPUT_SHA256: ${{ inputs.sdk_sha256 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -48,18 +58,30 @@ jobs:
             $catalog = Get-Content config/nuke-targets.json -Raw | ConvertFrom-Json
             $patch = $catalog.$version
             if (!$patch) { throw 'Unknown SDK target' }
-            $url = "https://thefoundry.s3.amazonaws.com/products/nuke/releases/$patch/Nuke$patch-win-x86_64.zip"
-            curl.exe --fail --location --connect-timeout 30 --max-time 900 --retry 2 $url -o nuke.zip
-            if ($LASTEXITCODE) { throw "Official Nuke download unavailable: $url" }
-            7z x nuke.zip -onuke-installer
-            if ($LASTEXITCODE) { throw 'ZIP extraction failed' }
-            $msi = Get-ChildItem nuke-installer -Recurse -Filter *.msi | Select-Object -First 1
-            if (!$msi) { throw 'Official MSI missing' }
             $target = Join-Path $env:RUNNER_TEMP 'nuke-sdk'
-            $proc = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$target`"", '/l*v', "$env:RUNNER_TEMP\nuke-extract.log")
-            if ($proc.ExitCode -notin @(0,3010)) { throw "SDK extraction failed: $($proc.ExitCode)" }
-            Remove-Item nuke.zip -Force
-            Remove-Item nuke-installer -Recurse -Force
+            if ($env:SDK_INPUT_RELEASE) {
+              if ($env:SDK_INPUT_SHA256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'SDK checksum is required' }
+              $private = gh release view $env:SDK_INPUT_RELEASE --repo $env:GITHUB_REPOSITORY --json isDraft | ConvertFrom-Json
+              if ($LASTEXITCODE -or !$private.isDraft) { throw 'SDK inputs must be in a private draft release, never a public release' }
+              gh release download $env:SDK_INPUT_RELEASE --repo $env:GITHUB_REPOSITORY --pattern NukeSDK.zip
+              if ($LASTEXITCODE) { throw 'Private SDK download failed' }
+              if ((Get-FileHash NukeSDK.zip -Algorithm SHA256).Hash -ne $env:SDK_INPUT_SHA256) { throw 'SDK archive checksum mismatch' }
+              7z x NukeSDK.zip "-o$target"
+              if ($LASTEXITCODE) { throw 'SDK archive extraction failed' }
+              Remove-Item NukeSDK.zip -Force
+            } else {
+              $url = "https://thefoundry.s3.amazonaws.com/products/nuke/releases/$patch/Nuke$patch-win-x86_64.zip"
+              curl.exe --fail --location --connect-timeout 30 --max-time 900 --retry 2 $url -o nuke.zip
+              if ($LASTEXITCODE) { throw "Official Nuke download unavailable: $url" }
+              7z x nuke.zip -onuke-installer
+              if ($LASTEXITCODE) { throw 'ZIP extraction failed' }
+              $msi = Get-ChildItem nuke-installer -Recurse -Filter *.msi | Select-Object -First 1
+              if (!$msi) { throw 'Official MSI missing' }
+              $proc = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$target`"", '/l*v', "$env:RUNNER_TEMP\nuke-extract.log")
+              if ($proc.ExitCode -notin @(0,3010)) { throw "SDK extraction failed: $($proc.ExitCode)" }
+              Remove-Item nuke.zip -Force
+              Remove-Item nuke-installer -Recurse -Force
+            }
             $header = Get-ChildItem $target -Recurse -Filter PlanarIop.h | Where-Object { $_.Directory.Name -eq 'DDImage' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
             if (!$header) { throw 'NDK headers not found in official installer' }
             $buildHeader = Get-ChildItem $target -Recurse -Filter fnBuild.h | Where-Object { $_.Directory.Name -eq 'Build' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
