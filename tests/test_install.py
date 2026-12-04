@@ -4,6 +4,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import runpy
+import sys
+from types import SimpleNamespace
+from unittest import mock
+import shutil
 
 spec = importlib.util.spec_from_file_location('installer', Path(__file__).resolve().parents[1] / 'tools/install.py')
 installer = importlib.util.module_from_spec(spec)
@@ -67,6 +72,24 @@ class InstallerTests(unittest.TestCase):
     def test_unsafe_version_rejected(self):
         with self.assertRaisesRegex(ValueError, 'major.minor'):
             installer.install(self.package, self.home, '../outside')
+
+    def test_nuke_gui_installs_using_embedded_host_version(self):
+        script = self.package / 'install.py'
+        shutil.copy2(Path(installer.__file__), script)
+        host = SimpleNamespace(GUI=True, NUKE_VERSION_MAJOR=15, NUKE_VERSION_MINOR=1)
+        with mock.patch.dict(sys.modules, {'nuke': host}), mock.patch('pathlib.Path.home', return_value=self.root), mock.patch('platform.system', return_value='Linux'), mock.patch('platform.machine', return_value='x86_64'):
+            runpy.run_path(str(script), run_name='__main__')
+        self.assertTrue((self.home / 'IntelOIDN/15.1/menu.py').is_file())
+
+    def test_nuke_gui_rejects_wrong_host_version(self):
+        script = self.package / 'install.py'
+        shutil.copy2(Path(installer.__file__), script)
+        host = SimpleNamespace(GUI=True, NUKE_VERSION_MAJOR=17, NUKE_VERSION_MINOR=0)
+        with mock.patch.dict(sys.modules, {'nuke': host}), mock.patch('pathlib.Path.home', return_value=self.root):
+            with self.assertRaises(SystemExit) as error:
+                runpy.run_path(str(script), run_name='__main__')
+        self.assertEqual(error.exception.code, 1)
+        self.assertFalse((self.home / 'IntelOIDN').exists())
 
     def test_checksum_rejected_before_mutation(self):
         (self.package / 'menu.py').write_text('tampered')
