@@ -63,8 +63,8 @@ jobs:
               if ($env:SDK_INPUT_SHA256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'SDK checksum is required' }
               $private = gh release view $env:SDK_INPUT_RELEASE --repo $env:GITHUB_REPOSITORY --json isDraft | ConvertFrom-Json
               if ($LASTEXITCODE -or !$private.isDraft) { throw 'SDK inputs must be in a private draft release, never a public release' }
-              gh release download $env:SDK_INPUT_RELEASE --repo $env:GITHUB_REPOSITORY --pattern NukeSDK.zip
-              if ($LASTEXITCODE) { throw 'Private SDK download failed' }
+              python tools/read_private_sdk.py
+              if ($LASTEXITCODE) { throw 'Private SDK transfer failed' }
               if ((Get-FileHash NukeSDK.zip -Algorithm SHA256).Hash -ne $env:SDK_INPUT_SHA256) { throw 'SDK archive checksum mismatch' }
               7z x NukeSDK.zip "-o$target"
               if ($LASTEXITCODE) { throw 'SDK archive extraction failed' }
