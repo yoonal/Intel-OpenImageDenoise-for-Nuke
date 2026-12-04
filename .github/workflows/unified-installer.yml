@@ -38,7 +38,12 @@ jobs:
           python tools/unified_payload.py @sources --output dist/payload.zip
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
-          & $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /win32manifest:installer/app.manifest /out:dist/IntelOIDN-Setup-0.1.1-Win64.exe /resource:dist/payload.zip,IntelOIDN.payload.zip /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Core.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll installer/Setup.cs 2>&1 | Tee-Object compiler.log
+          $sourceFile = (Resolve-Path installer/Setup.cs).Path
+          $manifestFile = (Resolve-Path installer/app.manifest).Path
+          $payloadFile = (Resolve-Path dist/payload.zip).Path
+          $outputFile = Join-Path (Resolve-Path dist).Path 'IntelOIDN-Setup-0.1.1-Win64.exe'
+          $cscArguments = @('/nologo', '/codepage:65001', '/target:winexe', '/platform:x64', '/optimize+', "/win32manifest:$manifestFile", "/out:$outputFile", "/resource:$payloadFile,IntelOIDN.payload.zip", '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:System.Web.Extensions.dll', '/reference:System.Core.dll', '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll', $sourceFile)
+          & $compiler @cscArguments 2>&1 | Tee-Object compiler.log
           $result = $LASTEXITCODE
           if ($result) {
             $detail = (Get-Content compiler.log -Tail 40) -join '%0A'
