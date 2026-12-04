@@ -5,7 +5,7 @@ on:
       nuke:
         type: choice
         description: Nuke target
-        options: ['15.1', '17.0']
+        options: ['15.1', '17.0', '17.1']
         default: '15.1'
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
           try {
             $ErrorActionPreference = 'Stop'
             $version = '${{ inputs.nuke }}'
-            $patch = if ($version -eq '15.1') { '15.1v7' } else { '17.0v1' }
+            $patch = @{ '15.1'='15.1v7'; '17.0'='17.0v1'; '17.1'='17.1v1' }[$version]
             $url = "https://thefoundry.s3.amazonaws.com/products/nuke/releases/$patch/Nuke$patch-win-x86_64.zip"
             curl.exe --fail --location --connect-timeout 30 --max-time 900 --retry 2 $url -o nuke.zip
             if ($LASTEXITCODE) { throw "Official Nuke download unavailable: $url" }

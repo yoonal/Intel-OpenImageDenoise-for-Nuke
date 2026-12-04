@@ -8,7 +8,7 @@ on:
       nuke:
         type: choice
         description: Package target
-        options: ['15.1', '17.0']
+        options: ['15.1', '17.0', '17.1']
 permissions:
   actions: read
   contents: write

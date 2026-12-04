@@ -11,8 +11,8 @@ import tempfile
 
 def bundle(binary, oidn, nuke, system, arch, output):
     binary, oidn, output = Path(binary), Path(oidn), Path(output)
-    if nuke not in {'15.1', '17.0'} or not re.fullmatch(r'[0-9]+\.[0-9]+', nuke):
-        raise ValueError('Supported packaging targets: Nuke 15.1 and 17.0')
+    if nuke not in {'15.1', '17.0', '17.1'} or not re.fullmatch(r'[0-9]+\.[0-9]+', nuke):
+        raise ValueError('Supported packaging targets: Nuke 15.1, 17.0 and 17.1')
     extension = {'Linux': '.so', 'Windows': '.dll', 'Darwin': '.dylib'}[system]
     if binary.name != 'IntelOIDNDenoise' + extension or not binary.is_file():
         raise ValueError('Expected compiled IntelOIDNDenoise' + extension)
