@@ -158,7 +158,7 @@ static class Setup {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 using (Form form = new Form()) {
-                    form.Text = "Intel OIDN for Nuke - Setup 0.1.3";
+                    form.Text = "Intel OIDN for Nuke - Setup 0.1.4";
                     form.ClientSize = new Size(610, 325);
                     form.FormBorderStyle = FormBorderStyle.FixedDialog;
                     form.MaximizeBox = false;

@@ -49,7 +49,7 @@ def build(sources, output):
                     files[name] = data
     if not versions:
         raise ValueError('No native packages')
-    metadata = dict(version='0.1.3', oidn='2.5.1', system='Windows', arch='x86_64',
+    metadata = dict(version='0.1.4', oidn='2.5.1', system='Windows', arch='x86_64',
                     supported_nuke=sorted(versions), sources=origins,
                     files={name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
     output = Path(output)
