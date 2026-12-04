@@ -35,6 +35,8 @@ jobs:
             $target = Join-Path $env:RUNNER_TEMP 'nuke-sdk'
             $proc = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/a', "`"$($msi.FullName)`"", '/qn', "TARGETDIR=`"$target`"", '/l*v', "$env:RUNNER_TEMP\nuke-extract.log")
             if ($proc.ExitCode -notin @(0,3010)) { throw "SDK extraction failed: $($proc.ExitCode)" }
+            Remove-Item nuke.zip -Force
+            Remove-Item nuke-installer -Recurse -Force
             $header = Get-ChildItem $target -Recurse -Filter PlanarIop.h | Where-Object { $_.Directory.Name -eq 'DDImage' } | Select-Object -First 1
             if (!$header) { throw 'NDK headers not found in official installer' }
             $library = Get-ChildItem $target -Recurse -Filter DDImage.lib | Select-Object -First 1
@@ -92,15 +94,24 @@ jobs:
       - name: Smoke test installation logic (host Python; Nuke launcher requires licensing)
         shell: pwsh
         run: |
-          $zip = Get-ChildItem dist -Filter *.zip | Select-Object -First 1
-          Expand-Archive $zip.FullName installer-smoke
-          $package = (Resolve-Path installer-smoke/IntelOIDN).Path
-          $home = Join-Path $env:RUNNER_TEMP 'test-nuke-home'
-          python "$package/install.py" --package $package --nuke-home $home
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python "$package/install.py" --package $package --nuke-home $home
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if (!(Test-Path "$home/IntelOIDN/${{ inputs.nuke }}/IntelOIDNDenoise.dll")) { throw 'Installed plugin missing' }
+          try {
+            $zip = Get-ChildItem dist -Filter *.zip | Select-Object -First 1
+            Expand-Archive $zip.FullName installer-smoke
+            $package = (Resolve-Path installer-smoke/IntelOIDN).Path
+            $home = Join-Path $env:RUNNER_TEMP 'test-nuke-home'
+            python "$package/install.py" --package $package --nuke-home $home 2>&1 | Tee-Object -FilePath install.log -Append
+            if ($LASTEXITCODE) { throw 'Installer failed; see details above' }
+            python "$package/install.py" --package $package --nuke-home $home 2>&1 | Tee-Object -FilePath install.log -Append
+            if ($LASTEXITCODE) { throw 'Installer failed; see details above' }
+            if (!(Test-Path "$home/IntelOIDN/${{ inputs.nuke }}/IntelOIDNDenoise.dll")) { throw 'Installed plugin missing' }
+          } catch {
+            Write-Output ('::error title=Installation smoke failure::' + $_.Exception.Message)
+            if (Test-Path install.log) {
+              $tail = (Get-Content install.log -Tail 30) -join '%0A'
+              Write-Output "::error title=Installer output::$tail"
+            }
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: IntelOIDN-Nuke${{ inputs.nuke }}-Windows
