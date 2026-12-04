@@ -7,9 +7,9 @@ its MIT attribution. This is an independent project, not an official Intel produ
 **Development preview, not a shipping binary.** The standalone CPU core builds and
 passes tests. The Nuke adapter has not been compiled or loaded: a compatible Nuke
 SDK, its CMake integration and licensed runtime are still required. No ready-to-use
-plugin installer is published yet. GPU backends and Windows/macOS remain untested.
+plugin installer is published yet. Windows and Linux core/installer CI passed; GPU backends, macOS, and actual Nuke loading remain untested.
 
-**First release targets: Windows x86_64 + Nuke 15.1 and Nuke 17.0 (separate binaries).** Linux CPU core tests are development validation, not proof of Windows compatibility.
+**First release targets: Windows x86_64 + Nuke 15.1 and Nuke 17.0 (separate binaries).** Windows and Linux CPU core tests are development validation, not proof of Nuke adapter compatibility.
 
 ## Node design
 
@@ -88,3 +88,7 @@ version; to remove it completely, delete only the marked IntelOIDN block from
 `.previous` backup. Do not restore an old init.py over later user edits.
 
 See [validation status](docs/VALIDATION.md) for release blockers.
+
+## Automated validation
+
+[Windows and Linux core checks passed](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47284179518) for implementation commit `3bb30e3`. Both jobs build the CPU core and execute the installer/packaging contract tests. They do not compile the Nuke adapter or certify Nuke 15.1/17.0 compatibility.

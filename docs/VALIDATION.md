@@ -23,3 +23,7 @@ Outstanding release gates (do not distribute as a validated Nuke binary):
 
 No Nuke runtime, GPU or packaging compatibility claim is made by the core tests.
 No synthetic NDK stubs or fake plugin binaries are used to claim readiness.
+
+## CI evidence
+
+Implementation commit `3bb30e3`: [run 47284179518](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/actions/runs/47284179518) completed successfully on Windows and Ubuntu. Both jobs ran the core build/CTest and all 9 Python installer/packaging tests, with native command exit statuses propagated. Windows runtime search used the official OIDN bin directory. This verifies Windows core compilation and execution; the proprietary Nuke adapter is excluded. Packaging tests use synthetic fixtures and do not validate DLL loading.
