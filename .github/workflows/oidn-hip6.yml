@@ -71,13 +71,18 @@ jobs:
       - name: Clone OIDN 2.5.1 source
         shell: pwsh
         run: |
-          git clone --depth 1 --branch v2.5.1 --recursive https://github.com/RenderKit/oidn.git oidn-src
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Continue'
+          git clone --depth 1 --branch v2.5.1 --recursive https://github.com/RenderKit/oidn.git oidn-src 2>&1 | Tee-Object -FilePath clone.log
+          if ($LASTEXITCODE) {
+            $tail = ((Get-Content clone.log -Tail 20) -join '%0A')
+            Write-Output "::error title=OIDN clone::$tail"
+            exit $LASTEXITCODE
+          }
 
       - name: Build OpenImageDenoise_device_hip.dll (HIP 6)
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
+          $ErrorActionPreference = 'Continue'
           $ninjaDir = Join-Path $env:VS_PATH 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
           $cmakeDir = Join-Path $env:VS_PATH 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
           $lines = @(
@@ -100,14 +105,19 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $dll = Get-ChildItem oidn-build -Recurse -Filter OpenImageDenoise_device_hip.dll | Select-Object -First 1
-          if (!$dll) { throw 'OpenImageDenoise_device_hip.dll not found in build output' }
-          cmd /c "call `"$env:VS_PATH\VC\Auxiliary\Build\vcvars64.bat`" >nul && dumpbin /dependents `"$($dll.FullName)`""
-          New-Item -ItemType Directory dist -Force | Out-Null
-          Copy-Item $dll.FullName dist/OpenImageDenoise_device_hip.dll
-          $hash = (Get-FileHash dist/OpenImageDenoise_device_hip.dll -Algorithm SHA256).Hash.ToLower()
-          [IO.File]::WriteAllText('dist/OpenImageDenoise_device_hip.dll.sha256', "$hash  OpenImageDenoise_device_hip.dll`n")
-          Write-Host "Built OpenImageDenoise_device_hip.dll ($($dll.Length) bytes), SHA256=$hash"
+          try {
+            $dll = Get-ChildItem oidn-build -Recurse -Filter OpenImageDenoise_device_hip.dll | Select-Object -First 1
+            if (!$dll) { throw 'OpenImageDenoise_device_hip.dll not found in build output' }
+            cmd /c "call `"$env:VS_PATH\VC\Auxiliary\Build\vcvars64.bat`" >nul && dumpbin /dependents `"$($dll.FullName)`""
+            New-Item -ItemType Directory dist -Force | Out-Null
+            Copy-Item $dll.FullName dist/OpenImageDenoise_device_hip.dll
+            $hash = (Get-FileHash dist/OpenImageDenoise_device_hip.dll -Algorithm SHA256).Hash.ToLower()
+            [IO.File]::WriteAllText('dist/OpenImageDenoise_device_hip.dll.sha256', "$hash  OpenImageDenoise_device_hip.dll`n")
+            Write-Host "Built OpenImageDenoise_device_hip.dll ($($dll.Length) bytes), SHA256=$hash"
+          } catch {
+            Write-Output ('::error title=Verify HIP DLL::' + ($_.Exception.Message -replace "`r?`n", '%0A'))
+            exit 1
+          }
 
       - uses: actions/upload-artifact@v4
         with:
