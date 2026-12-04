@@ -1,0 +1,36 @@
+name: Locate Nuke 17.1 SDK source
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect public SDK catalogs and official release endpoints
+        shell: python
+        run: |
+          import json, urllib.request, urllib.error
+          catalogs = [
+            'https://codeberg.org/gillesvink/NukeVersionParser/raw/branch/main/nuke-all-releases.json',
+            'https://raw.githubusercontent.com/olivebowl/NukeVersionParser/main/nuke-all-releases.json',
+          ]
+          for url in catalogs:
+              try:
+                  with urllib.request.urlopen(url, timeout=20) as response:
+                      catalog = json.load(response)
+                  versions = catalog.get('17', {})
+                  wanted = {name: info.get('installer', {}).get('windows_x86_64') for name, info in versions.items() if name.startswith('17.1')}
+                  print('::notice title=SDK catalog::' + json.dumps({'source':url, '17.1':wanted, 'known17':list(versions)[:8]}))
+              except Exception as error:
+                  print('::notice title=SDK catalog response::' + url + ' ' + str(error))
+          for patch in ('17.1v1','17.1v2','17.1v3'):
+              for suffix in ('-win-x86_64.zip','-win-x86_64.msi'):
+                  url = 'https://thefoundry.s3.amazonaws.com/products/nuke/releases/' + patch + '/Nuke' + patch + suffix
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(url, method='HEAD'), timeout=15) as response:
+                          result = str(response.status)
+                  except urllib.error.HTTPError as error:
+                      result = str(error.code)
+                  except Exception as error:
+                      result = str(error)
+                  print('::notice title=Official SDK endpoint::' + url + ' HTTP ' + result)
