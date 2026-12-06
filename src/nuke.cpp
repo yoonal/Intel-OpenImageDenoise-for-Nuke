@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <list>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -14,14 +16,67 @@
 using namespace DD::Image;
 namespace {
 const char* qualities[]={"Fast preview","Balanced","High quality",nullptr};
-const char* aovModes[]={"Beauty (RGB) only","Selected AOV(s)","Arnold + Karma AOVs (auto)","All color layers (exclude utility)",nullptr};
+const char* aovModes[]={"Beauty (RGB) only","Selected AOV(s)","Auto AOVs (exclude utility)",nullptr};
+const char* temporalModes[]={"Pre-OIDN (fast)","Post-OIDN (best stability)","Pre + Post (max smooth)",nullptr};
 const char* devices[]={"Auto","CPU","Intel GPU (SYCL)","NVIDIA GPU (CUDA)","AMD GPU (HIP)","Apple GPU (Metal)",nullptr};
 const char* guidance[]={"Prefilter noisy guides","Guides already clean","Use guides directly",nullptr};
+
+struct OidnFrameCache {
+ static constexpr size_t kMaxEntries=64;
+ static constexpr size_t kMaxBytes=768ULL*1024ULL*1024ULL;
+ using BufPtr=std::shared_ptr<const std::vector<float>>;
+ struct Entry {
+  uint64_t key;
+  BufPtr buf;
+  size_t bytes;
+ };
+ std::mutex mu;
+ std::list<Entry> lru;
+ std::unordered_map<uint64_t,std::list<Entry>::iterator> index;
+ size_t totalBytes=0;
+
+ BufPtr get(uint64_t key) {
+  std::lock_guard<std::mutex> lock(mu);
+  auto it=index.find(key);
+  if(it==index.end()) return {};
+  lru.splice(lru.begin(),lru,it->second);
+  return it->second->buf;
+ }
+ void put(uint64_t key,const BufPtr& buf) {
+  if(!buf) return;
+  const size_t bytes=buf->size()*sizeof(float);
+  if(bytes>kMaxBytes) return;
+  std::lock_guard<std::mutex> lock(mu);
+  auto it=index.find(key);
+  if(it!=index.end()) {
+   totalBytes-=it->second->bytes;
+   it->second->buf=buf;
+   it->second->bytes=bytes;
+   totalBytes+=bytes;
+   lru.splice(lru.begin(),lru,it->second);
+  } else {
+   lru.push_front(Entry{key,buf,bytes});
+   index[key]=lru.begin();
+   totalBytes+=bytes;
+  }
+  while(lru.size()>kMaxEntries || totalBytes>kMaxBytes) {
+   const auto& back=lru.back();
+   totalBytes-=back.bytes;
+   index.erase(back.key);
+   lru.pop_back();
+  }
+ }
+};
+OidnFrameCache& frameCache() {
+ static OidnFrameCache cache;
+ return cache;
+}
+
 class IntelOIDN : public PlanarIop {
  int quality_=2,aov_mode_=0,device_=0,guidance_=0,threads_=0,memory_=0;
- int temporal_radius_=0,temporal_search_=2;
+ int temporal_radius_=0,temporal_mode_=1,temporal_search_=2;
  bool hdr_=true,residual_=false,auto_guides_=true;
- double mix_=1.,temporal_strength_=0.75,temporal_threshold_=0.15;
+ double mix_=1.,temporal_strength_=0.90,temporal_threshold_=0.15;
  ChannelSet albedo_channels_=Mask_None,normal_channels_=Mask_None;
  std::string aov_list_="rgba";
  std::mutex mutex_;
@@ -37,11 +92,12 @@ public:
  bool renderFullPlanes()const{return true;}
  const char* input_label(int n,char*)const{return n==0?"beauty":n==1?"albedo":"normal";}
  const char* Class()const{return "IntelOIDNDenoise";}
- const char* node_help()const{return "OIDN 2.5.1 spatial CG denoising. Connect scene-linear, unpremultiplied RGB; optional linear albedo and signed normals. Alpha and other channels pass through. No temporal denoising.";}
+ const char* node_help()const{return "OIDN 2.5.1 spatial CG denoising with optional multi-frame temporal stabilization. Connect scene-linear, unpremultiplied RGB; optional linear albedo and signed normals. Alpha and utility layers pass through.";}
  void knobs(Knob_Callback f) {
   Divider(f,"Denoise");
   Enumeration_knob(f,&aov_mode_,aovModes,"aov_mode","Denoise layers");
-  Tooltip(f,"Beauty only, custom multi-select AOV(s), automatic Arnold & Karma AOVs, or all color layers.");
+  SetFlags(f,Knob::KNOB_CHANGED_ALWAYS);
+  Tooltip(f,"Beauty only, custom multi-select AOV(s), or all color AOV layers excluding utility/data passes.");
   String_knob(f,&aov_list_,"aov_list","AOV(s)");
   Tooltip(f,"Comma-separated layer names for Selected AOV(s) mode (e.g. rgba, diffuse_indirect, specular_indirect). Utility/data layers are skipped.");
   PyScript_knob(f,"import nuke; _fn = getattr(nuke, '_intel_oidn_pick_aovs', None); _fn(nuke.thisNode()) if _fn else nuke.message('IntelOIDN menu helper not loaded.')","pick_aovs","Select AOV(s)...");
@@ -63,10 +119,13 @@ public:
   Tooltip(f,"Connect optional albedo and normal inputs, or select/auto-detect EXR layers. Normal requires albedo.");
 
   Divider(f,"Temporal Stabilization");
-  Int_knob(f,&temporal_radius_,"temporal_radius","Temporal radius"); SetRange(f,0,2);
-  Tooltip(f,"0 = single frame; 1 = 3 frames (t-1..t+1); 2 = 5 frames (t-2..t+2). Stabilizes sequence flicker and improves detail even without albedo/normal.");
+  Int_knob(f,&temporal_radius_,"temporal_radius","Temporal radius"); SetRange(f,0,4);
+  SetFlags(f,Knob::KNOB_CHANGED_ALWAYS);
+  Tooltip(f,"0 = single frame; 1..4 = multi-frame window (3..9 frames) to suppress sequence flicker and boiling.");
+  Enumeration_knob(f,&temporal_mode_,temporalModes,"temporal_mode","Temporal mode");
+  Tooltip(f,"Post-OIDN stabilizes OIDN output across frames to suppress neural boiling; Pre-OIDN stabilizes noisy input before OIDN; Pre + Post runs both.");
   Double_knob(f,&temporal_strength_,"temporal_strength","Temporal strength"); SetRange(f,0,1);
-  Tooltip(f,"Blend weight of multi-frame temporal stabilization before OIDN spatial denoising.");
+  Tooltip(f,"Blend weight of multi-frame temporal stabilization.");
   Double_knob(f,&temporal_threshold_,"temporal_threshold","Anti-ghosting threshold"); SetRange(f,0.01,0.5);
   Tooltip(f,"Motion/occlusion rejection sensitivity. Lower values prevent ghosting more strictly.");
   Int_knob(f,&temporal_search_,"temporal_search","Motion search radius"); SetRange(f,0,4);
@@ -74,19 +133,50 @@ public:
 
   Divider(f,"Performance");
   Enumeration_knob(f,&device_,devices,"device","Compute device");
+  SetFlags(f,Knob::KNOB_CHANGED_ALWAYS);
   Tooltip(f,"An unavailable device reports an error. No silent fallback. GPU backends require matching OIDN modules and drivers.");
   Int_knob(f,&threads_,"threads","CPU threads");
   Tooltip(f,"0 uses OIDN automatic thread selection.");
   Int_knob(f,&memory_,"memory_mb","OIDN memory target (MB)");
   Tooltip(f,"0 keeps the OIDN default. This is not a limit on total Nuke memory.");
+
+  Divider(f,"Output");
+  PyScript_knob(f,"import nuke; _fn = getattr(nuke, '_intel_oidn_create_write', None); _fn(nuke.thisNode()) if _fn else nuke.message('IntelOIDN menu helper not loaded.')","create_write","Create EXR Write");
+  Tooltip(f,"Create and connect a 32-bit float multi-layer EXR Write node below (channels: all, all metadata, lossless Zip).");
+ }
+ void updateKnobVisibility() {
+  auto intKnobVal=[&](const char* name,int fallback) -> int {
+   if(Knob* kn=knob(name)) return int(kn->get<double>());
+   return fallback;
+  };
+  const bool showSelectedAov=(intKnobVal("aov_mode",aov_mode_)==1);
+  if(Knob* kn=knob("aov_list")) kn->visible(showSelectedAov);
+  if(Knob* kn=knob("pick_aovs")) kn->visible(showSelectedAov);
+
+  const bool showTemporal=(intKnobVal("temporal_radius",temporal_radius_)>0);
+  if(Knob* kn=knob("temporal_mode")) kn->visible(showTemporal);
+  if(Knob* kn=knob("temporal_strength")) kn->visible(showTemporal);
+  if(Knob* kn=knob("temporal_threshold")) kn->visible(showTemporal);
+  if(Knob* kn=knob("temporal_search")) kn->visible(showTemporal);
+
+  const int dev=intKnobVal("device",device_);
+  const bool showThreads=(dev==0 || dev==1);
+  if(Knob* kn=knob("threads")) kn->visible(showThreads);
+ }
+ int knob_changed(Knob* k) override {
+  if(k==&Knob::showPanel || k->is("aov_mode") || k->is("temporal_radius") || k->is("device")) {
+   updateKnobVisibility();
+   return 1;
+  }
+  return PlanarIop::knob_changed(k);
  }
  int split_input(int n)const {
-  return (n==0 && temporal_radius_>0) ? (1+2*std::clamp(temporal_radius_,0,2)) : 1;
+  return (n>=0 && n<=2 && temporal_radius_>0) ? (1+2*std::clamp(temporal_radius_,0,4)) : 1;
  }
  const OutputContext& inputContext(int n,int offset,OutputContext& context)const {
   context=outputContext();
-  if(n==0 && temporal_radius_>0 && offset>0) {
-   const int r=std::clamp(temporal_radius_,0,2);
+  if(n>=0 && n<=2 && temporal_radius_>0 && offset>0) {
+   const int r=std::clamp(temporal_radius_,0,4);
    const int delta=(offset<=r) ? (offset-r-1) : (offset-r);
    context.setFrame(outputContext().frame()+delta);
   }
@@ -94,11 +184,10 @@ public:
  }
  void _validate(bool for_real) {
   copy_info();
-  for(int k=1;k<split_input(0);++k) {
-   if(Iop* in=dynamic_cast<Iop*>(Op::input(0,k))) in->validate(for_real);
-  }
-  for(int i=1;i<node_inputs();++i) {
-   if(Iop* in=dynamic_cast<Iop*>(Op::input(i,0))) in->validate(for_real);
+  for(int i=0;i<node_inputs();++i) {
+   for(int k=1;k<split_input(i);++k) {
+    if(Iop* in=dynamic_cast<Iop*>(Op::input(i,k))) in->validate(for_real);
+   }
   }
  }
  void getRequests(const Box& box,const ChannelSet& channels,int count,RequestOutput&)const {
@@ -111,7 +200,9 @@ public:
    if(Iop* in=dynamic_cast<Iop*>(Op::input(0,k))) in->request(in->info().format(),k==0?requested:(channels+requested),count);
   }
   for(int i=1;i<node_inputs();++i) {
-   if(Iop* in=dynamic_cast<Iop*>(Op::input(i,0))) in->request(in->info().format(),channels+Mask_RGB,count);
+   for(int k=0;k<split_input(i);++k) {
+    if(Iop* in=dynamic_cast<Iop*>(Op::input(i,k))) in->request(in->info().format(),channels+Mask_RGB,count);
+   }
   }
  }
  static std::string toLower(const char* s) {
@@ -132,13 +223,6 @@ public:
   for(const char* e : kExact) if(lower==e) return true;
   static const char* const kSub[]={"albedo","crypto","depth","normal","variance","sample","opacity","motion","velocity"};
   for(const char* sub : kSub) if(lower.find(sub)!=std::string::npos) return true;
-  return false;
- }
- static bool isArnoldOrKarmaAov(const std::string& lower) {
-  if(isUtilityLayer(lower)) return false;
-  if(lower=="rgba"||lower=="rgb"||lower=="c"||lower=="direct"||lower=="indirect"||lower=="emission"||lower=="emit"||lower=="background"||lower=="subsurface"||lower=="reflect"||lower=="refract") return true;
-  static const char* const kPrefixes[]={"rgba_","rgb_","c_","diffuse","specular","coat","transmission","sss","sheen","volume","reflect","refract","direct_","indirect_","light_","lpe_","beauty"};
-  for(const char* p : kPrefixes) if(lower.rfind(p,0)==0) return true;
   return false;
  }
  static ChannelSet findLayerByNames(const ChannelSet& available,const char* const* names,int count) {
@@ -174,7 +258,7 @@ public:
   foreach(z,albedo_channels_) h.append(int(z));
   h.append(-2);
   foreach(z,normal_channels_) h.append(int(z));
-  h.append(temporal_radius_); h.append(temporal_strength_); h.append(temporal_threshold_); h.append(temporal_search_);
+  h.append(temporal_radius_); h.append(temporal_mode_); h.append(temporal_strength_); h.append(temporal_threshold_); h.append(temporal_search_);
   return h;
  }
  void renderStripe(ImagePlane& plane) {
@@ -221,30 +305,35 @@ public:
     };
     Iop* beautyIn=dynamic_cast<Iop*>(Op::input(0,0));
     if(!beautyIn) return;
-    std::vector<float> guideAlbedo,guideNormal;
-    Channel dummyCh[3];
-    Iop* albedoIn=dynamic_cast<Iop*>(Op::input(1,0));
-    if(albedoIn) {
-     fetchChannels(albedoIn,Mask_RGB,guideAlbedo,dummyCh,true);
-    } else if(!albedo_channels_.empty()) {
-     fetchChannels(beautyIn,albedo_channels_,guideAlbedo,dummyCh,false);
-    } else if(auto_guides_) {
-     static const char* const kAlbedoNames[]={"denoise_albedo","albedo","diffuse_albedo","karma_albedo","ci_albedo"};
-     ChannelSet autoA=findLayerByNames(beautyIn->channels(),kAlbedoNames,5);
-     if(!autoA.empty()) fetchChannels(beautyIn,autoA,guideAlbedo,dummyCh,false);
-    }
-    Iop* normalIn=dynamic_cast<Iop*>(Op::input(2,0));
-    if(normalIn) {
-     fetchChannels(normalIn,Mask_RGB,guideNormal,dummyCh,true);
-    } else if(!guideAlbedo.empty()) {
-     if(!normal_channels_.empty()) {
-      fetchChannels(beautyIn,normal_channels_,guideNormal,dummyCh,false);
+    auto fetchGuidesForFrame=[&](int splitIdx, Iop* frameBeauty, std::vector<float>& outAlbedo, std::vector<float>& outNormal) {
+     outAlbedo.clear();
+     outNormal.clear();
+     Channel dummyCh[3];
+     Iop* albedoIn=dynamic_cast<Iop*>(Op::input(1,splitIdx));
+     if(albedoIn) {
+      fetchChannels(albedoIn,Mask_RGB,outAlbedo,dummyCh,true);
+     } else if(!albedo_channels_.empty()) {
+      fetchChannels(frameBeauty,albedo_channels_,outAlbedo,dummyCh,false);
      } else if(auto_guides_) {
-      static const char* const kNormalNames[]={"N","normal","denoise_normal","karma_n","world_normal"};
-      ChannelSet autoN=findLayerByNames(beautyIn->channels(),kNormalNames,5);
-      if(!autoN.empty()) fetchChannels(beautyIn,autoN,guideNormal,dummyCh,false);
+      static const char* const kAlbedoNames[]={"denoise_albedo","albedo","diffuse_albedo","karma_albedo","ci_albedo"};
+      ChannelSet autoA=findLayerByNames(frameBeauty->channels(),kAlbedoNames,5);
+      if(!autoA.empty()) fetchChannels(frameBeauty,autoA,outAlbedo,dummyCh,false);
      }
-    }
+     Iop* normalIn=dynamic_cast<Iop*>(Op::input(2,splitIdx));
+     if(normalIn) {
+      fetchChannels(normalIn,Mask_RGB,outNormal,dummyCh,true);
+     } else if(!outAlbedo.empty()) {
+      if(!normal_channels_.empty()) {
+       fetchChannels(frameBeauty,normal_channels_,outNormal,dummyCh,false);
+      } else if(auto_guides_) {
+       static const char* const kNormalNames[]={"N","normal","denoise_normal","karma_n","world_normal"};
+       ChannelSet autoN=findLayerByNames(frameBeauty->channels(),kNormalNames,5);
+       if(!autoN.empty()) fetchChannels(frameBeauty,autoN,outNormal,dummyCh,false);
+      }
+     }
+    };
+    std::vector<float> guideAlbedo,guideNormal;
+    fetchGuidesForFrame(0,beautyIn,guideAlbedo,guideNormal);
     if(aborted()||cancelled()) return;
 
     std::vector<ChannelSet> targets;
@@ -276,7 +365,6 @@ public:
       const std::string lower=toLower(lname.c_str());
       if(isUtilityLayer(lower)) continue;
       if(aov_mode_==1 && !wanted.count(lower)) continue;
-      if(aov_mode_==2 && !isArnoldOrKarmaAov(lower)) continue;
       targets.push_back(cs);
      }
      if(targets.empty()) targets.push_back(Mask_RGB);
@@ -289,36 +377,137 @@ public:
     settings.residual=residual_;settings.threads=threads_;settings.memoryMB=memory_;
     settings.prefilter=guidance_==0;settings.cleanAux=guidance_==1;
 
+    auto frameDenoiseKey=[&](int splitIdx, Iop* frameBeauty, const Channel layerCh[3]) -> uint64_t {
+     Hash kh;
+     kh.append(frameBeauty->hash().value());
+     if(Iop* aIn=dynamic_cast<Iop*>(Op::input(1,splitIdx))) { kh.append(true); kh.append(aIn->hash().value()); }
+     else kh.append(false);
+     if(Iop* nIn=dynamic_cast<Iop*>(Op::input(2,splitIdx))) { kh.append(true); kh.append(nIn->hash().value()); }
+     else kh.append(false);
+     kh.append(bounds.x()); kh.append(bounds.y()); kh.append(bounds.r()); kh.append(bounds.t());
+     kh.append(int(layerCh[0])); kh.append(int(layerCh[1])); kh.append(int(layerCh[2]));
+     kh.append(quality_); kh.append(device_); kh.append(guidance_); kh.append(hdr_);
+     kh.append(threads_); kh.append(memory_); kh.append(auto_guides_);
+     foreach(z,albedo_channels_) kh.append(int(z));
+     kh.append(-2);
+     foreach(z,normal_channels_) kh.append(int(z));
+     return kh.value();
+    };
+
     std::unordered_map<int,std::vector<float>> newCache;
     for(const ChannelSet& layerChans : targets) {
      std::vector<float> colorBuf;
      Channel layerCh[3]={Chan_Black,Chan_Black,Chan_Black};
      if(!fetchChannels(beautyIn,layerChans,colorBuf,layerCh,aov_mode_==0)) continue;
      if(aborted()||cancelled()) return;
-     if(temporal_radius_>0 && temporal_strength_>0.) {
+
+     std::vector<float> denoised;
+     const int tMode=std::clamp(temporal_mode_,0,2);
+     const int tRad=std::clamp(temporal_radius_,0,4);
+     if(tRad>0 && temporal_strength_>0.) {
+      ion::TemporalSettings ts;
+      ts.radius=tRad;
+      ts.strength=float(temporal_strength_);
+      ts.threshold=float(temporal_threshold_);
+      ts.searchRadius=std::clamp(temporal_search_,0,4);
       const int splits=split_input(0);
-      std::vector<std::vector<float>> neighborBufs;
-      neighborBufs.reserve(splits>1 ? splits-1 : 0);
-      for(int k=1;k<splits;++k) {
-       std::vector<float> buf;
-       Channel nCh[3];
-       if(fetchChannels(dynamic_cast<Iop*>(Op::input(0,k)),layerChans,buf,nCh,false))
-        neighborBufs.push_back(std::move(buf));
-       if(aborted()||cancelled()) return;
+
+      if(tMode==0) {
+       // Pre-OIDN: stabilize noisy input before OIDN.
+       std::vector<std::vector<float>> neighborBufs;
+       neighborBufs.reserve(splits>1 ? splits-1 : 0);
+       for(int k=1;k<splits;++k) {
+        std::vector<float> buf;
+        Channel nCh[3];
+        if(fetchChannels(dynamic_cast<Iop*>(Op::input(0,k)),layerChans,buf,nCh,false))
+         neighborBufs.push_back(std::move(buf));
+        if(aborted()||cancelled()) return;
+       }
+       std::vector<float> preStab=colorBuf;
+       if(!neighborBufs.empty()) {
+        std::vector<const std::vector<float>*> framePtrs;
+        framePtrs.push_back(&colorBuf);
+        for(const auto& b : neighborBufs) framePtrs.push_back(&b);
+        preStab=ion::temporalStabilize(w,h,framePtrs,0,ts,[&]{return aborted()||cancelled();});
+       }
+       denoised=ion::denoise(w,h,preStab,guideAlbedo,guideNormal,settings,[&]{return aborted()||cancelled();});
+      } else {
+       // Post-OIDN (tMode==1) or Pre + Post (tMode==2): stabilize OIDN outputs across frames with LRU cache.
+       ion::Settings pureSettings=settings;
+       pureSettings.mix=1.f;
+       pureSettings.residual=false;
+
+       auto getOrDenoiseFrame=[&](int splitIdx, const std::vector<float>* preloadedColor) -> OidnFrameCache::BufPtr {
+        Iop* fBeauty=dynamic_cast<Iop*>(Op::input(0,splitIdx));
+        if(!fBeauty) return {};
+        const uint64_t fKey=frameDenoiseKey(splitIdx,fBeauty,layerCh);
+        if(auto hit=frameCache().get(fKey)) return hit;
+        std::vector<float> fColor;
+        Channel fCh[3];
+        if(preloadedColor) {
+         fColor=*preloadedColor;
+        } else {
+         if(!fetchChannels(fBeauty,layerChans,fColor,fCh,false)) return {};
+        }
+        if(aborted()||cancelled()) return {};
+        std::vector<float> fAlb,fNorm;
+        if(splitIdx==0) {
+         fAlb=guideAlbedo;
+         fNorm=guideNormal;
+        } else {
+         fetchGuidesForFrame(splitIdx,fBeauty,fAlb,fNorm);
+        }
+        if(aborted()||cancelled()) return {};
+        auto out=std::make_shared<std::vector<float>>(ion::denoise(w,h,fColor,fAlb,fNorm,pureSettings,[&]{return aborted()||cancelled();}));
+        frameCache().put(fKey,out);
+        return out;
+       };
+
+       OidnFrameCache::BufPtr centerDenoised;
+       if(tMode==2) {
+        std::vector<std::vector<float>> neighborRaw;
+        neighborRaw.reserve(splits>1 ? splits-1 : 0);
+        for(int k=1;k<splits;++k) {
+         std::vector<float> buf;
+         Channel nCh[3];
+         if(fetchChannels(dynamic_cast<Iop*>(Op::input(0,k)),layerChans,buf,nCh,false))
+          neighborRaw.push_back(std::move(buf));
+         if(aborted()||cancelled()) return;
+        }
+        std::vector<float> preStab=colorBuf;
+        if(!neighborRaw.empty()) {
+         std::vector<const std::vector<float>*> rawPtrs;
+         rawPtrs.push_back(&colorBuf);
+         for(const auto& b : neighborRaw) rawPtrs.push_back(&b);
+         preStab=ion::temporalStabilize(w,h,rawPtrs,0,ts,[&]{return aborted()||cancelled();});
+        }
+        centerDenoised=std::make_shared<std::vector<float>>(ion::denoise(w,h,preStab,guideAlbedo,guideNormal,pureSettings,[&]{return aborted()||cancelled();}));
+       } else {
+        centerDenoised=getOrDenoiseFrame(0,&colorBuf);
+       }
+       if(aborted()||cancelled()||!centerDenoised) return;
+
+       std::vector<OidnFrameCache::BufPtr> neighborDenoised;
+       neighborDenoised.reserve(splits>1 ? splits-1 : 0);
+       for(int k=1;k<splits;++k) {
+        if(auto nb=getOrDenoiseFrame(k,nullptr)) neighborDenoised.push_back(std::move(nb));
+        if(aborted()||cancelled()) return;
+       }
+       if(!neighborDenoised.empty()) {
+        std::vector<const std::vector<float>*> dPtrs;
+        dPtrs.push_back(centerDenoised.get());
+        for(const auto& nb : neighborDenoised) dPtrs.push_back(nb.get());
+        denoised=ion::temporalStabilize(w,h,dPtrs,0,ts,[&]{return aborted()||cancelled();});
+       } else {
+        denoised=*centerDenoised;
+       }
+       const float m=float(mix_);
+       for(size_t i=0;i<denoised.size();++i)
+        denoised[i]=residual_ ? (colorBuf[i]-denoised[i]) : (colorBuf[i]+m*(denoised[i]-colorBuf[i]));
       }
-      if(!neighborBufs.empty()) {
-       std::vector<const std::vector<float>*> framePtrs;
-       framePtrs.push_back(&colorBuf);
-       for(const auto& b : neighborBufs) framePtrs.push_back(&b);
-       ion::TemporalSettings ts;
-       ts.radius=std::clamp(temporal_radius_,0,2);
-       ts.strength=float(temporal_strength_);
-       ts.threshold=float(temporal_threshold_);
-       ts.searchRadius=std::clamp(temporal_search_,0,4);
-       colorBuf=ion::temporalStabilize(w,h,framePtrs,0,ts,[&]{return aborted()||cancelled();});
-      }
+     } else {
+      denoised=ion::denoise(w,h,colorBuf,guideAlbedo,guideNormal,settings,[&]{return aborted()||cancelled();});
      }
-     std::vector<float> denoised=ion::denoise(w,h,colorBuf,guideAlbedo,guideNormal,settings,[&]{return aborted()||cancelled();});
      for(int c=0;c<3;++c) {
       auto& chOut=newCache[int(layerCh[c])];
       chOut.resize(size_t(w)*h);

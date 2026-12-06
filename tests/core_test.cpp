@@ -58,6 +58,20 @@ int main() {
   require(ion::temporalStabilize(32,32,{&f0,&f1,&f2},1,ts)==f1,"temporal radius=0 bypass"); ++checks;
   ts.radius=1;
   rejects([&]{ion::temporalStabilize(32,32,{&f0,&f1,&f2},1,ts,[]{return true;});});
+  // 9-frame multi-threaded temporal stabilization (radius=4, 64x64)
+  {
+   ion::TemporalSettings ts4{4,1.0f,0.15f,2};
+   std::vector<std::vector<float>> seq(9,std::vector<float>(64*64*3,0.4f));
+   for(int f=0;f<9;++f)
+    for(size_t i=0;i<seq[f].size();++i)
+     seq[f][i]+=(((i+size_t(f))%3)==0?0.06f:-0.03f);
+   std::vector<const std::vector<float>*> ptrs;
+   for(const auto& b : seq) ptrs.push_back(&b);
+   auto out9=ion::temporalStabilize(64,64,ptrs,4,ts4);
+   double b9=0,a9=0;
+   for(size_t i=0;i<seq[4].size();++i){b9+=std::pow(seq[4][i]-0.4f,2);a9+=std::pow(out9[i]-0.4f,2);}
+   require(a9<b9*0.1,"9-frame multithreaded temporal stabilization"); ++checks;
+  }
  }
  std::cout<<checks<<" scenarios passed\n";
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

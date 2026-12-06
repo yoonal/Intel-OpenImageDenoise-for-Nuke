@@ -2,7 +2,7 @@ name: Unified Windows EXE installer
 on:
   push:
     tags:
-      - 'v*-preview'
+      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -240,7 +240,7 @@ jobs:
             exit 1
           } finally { if (!$process.HasExited) { Stop-Process -Id $process.Id } }
 
-      - name: Publish installer preview
+      - name: Publish installer release
         shell: pwsh
         run: |
           $file = Get-Item $env:EXE_PATH
@@ -250,7 +250,11 @@ jobs:
           $ver = $env:RELEASE_VER
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE) {
-            gh release create $tag --repo $env:GITHUB_REPOSITORY --prerelease --title "$ver preview - compact Windows EXE installer" --notes 'Freshly compiled from latest main sources with AMD HIP 6 support (amdhip64_6.dll), unified UI, EXR auto-guide detection, Temporal stabilization, and Custom menu icon.'
+            if ($tag -like '*-preview') {
+              gh release create $tag --repo $env:GITHUB_REPOSITORY --prerelease --title "$ver preview - compact Windows EXE installer" --notes 'Freshly compiled from latest main sources with AMD HIP 6 support (amdhip64_6.dll), unified UI, EXR auto-guide detection, Post-OIDN temporal stabilization, and Create EXR Write.'
+            } else {
+              gh release create $tag --repo $env:GITHUB_REPOSITORY --title "v$ver - Intel OIDN for Nuke (Windows x64)" --notes 'Official Windows x64 release for Nuke 14.0-17.1 with OIDN 2.5.1, AMD HIP 6 (amdhip64_6.dll), Post-OIDN / Pre+Post temporal stabilization with multi-frame LRU cache, dynamic UI visibility, Maya-style Select AOV(s) picker, EXR auto-guide detection, and Create EXR Write (32-bit float lossless multi-layer EXR).'
+            }
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
           gh release upload $tag $file.FullName ($file.FullName + '.sha256') --repo $env:GITHUB_REPOSITORY --clobber

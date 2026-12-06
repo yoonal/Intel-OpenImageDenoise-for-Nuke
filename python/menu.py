@@ -68,6 +68,72 @@ def _ion_pick_aovs(node):
             node['aov_mode'].setValue('Selected AOV(s)')
 
 
+def _ion_find_upstream_read_file(node, max_hops=16):
+    cur = node.input(0)
+    hops = 0
+    while cur is not None and hops < max_hops:
+        if cur.Class() == 'Read' and 'file' in cur.knobs():
+            val = cur['file'].value()
+            if val:
+                return val
+        cur = cur.input(0)
+        hops += 1
+    return ''
+
+
+def _ion_suggest_exr_path(src_path):
+    import os
+    import re
+    if not src_path:
+        return ''
+    norm = src_path.replace('\\', '/')
+    directory, filename = os.path.split(norm)
+    stem, _ext = os.path.splitext(filename)
+    m = re.search(r'([._-])(#+|%\d*d)$', stem)
+    if m:
+        base = stem[:m.start()]
+        sep = m.group(1)
+        pad = m.group(2)
+        out_name = f'{base}_denoised{sep}{pad}.exr'
+    else:
+        out_name = f'{stem}_denoised.####.exr'
+    return f'{directory}/{out_name}' if directory else out_name
+
+
+def _ion_set_enum(knob, candidates):
+    if knob is None:
+        return
+    vals = knob.values() if hasattr(knob, 'values') else []
+    for c in candidates:
+        if c in vals:
+            knob.setValue(c)
+            return
+
+
+def _ion_create_write(node):
+    for n in nuke.selectedNodes():
+        n.setSelected(False)
+
+    w = nuke.nodes.Write()
+    w.setInput(0, node)
+    w.setXYpos(node.xpos(), node.ypos() + 80)
+    w.setSelected(True)
+
+    w['channels'].setValue('all')
+    w['file_type'].setValue('exr')
+    _ion_set_enum(w.knob('datatype'), ['32 bit float', '16 bit half'])
+    _ion_set_enum(w.knob('compression'), ['Zip (16 scanlines)', 'Zip (1 scanline)', 'ZIPS', 'ZIP'])
+    _ion_set_enum(w.knob('metadata'), ['all metadata', 'default metadata and exr/*'])
+
+    suggested = _ion_suggest_exr_path(_ion_find_upstream_read_file(node))
+    if suggested:
+        w['file'].setValue(suggested)
+
+    nuke.show(w)
+    return w
+
+
 nuke._intel_oidn_pick_aovs = _ion_pick_aovs
+nuke._intel_oidn_create_write = _ion_create_write
 nuke.menu('Nodes').addCommand('Custom/Intel OIDN Denoise', 'nuke.createNode("IntelOIDNDenoise")', icon='IntelOIDN.png')
 nuke.menu('Nodes').addCommand('Filter/Intel OIDN Denoise', 'nuke.createNode("IntelOIDNDenoise")', icon='IntelOIDN.png')
