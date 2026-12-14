@@ -49,6 +49,19 @@ std::vector<float> temporalStabilize(int w, int h,
   std::vector<float> result(count);
   std::atomic<bool> wasCancelled{false};
 
+  auto sampleBilinear=[&](const std::vector<float>& buf, float fx, float fy, int c) -> float {
+    const float cx=std::clamp(fx,0.f,float(w-1));
+    const float cy=std::clamp(fy,0.f,float(h-1));
+    const int x0=int(std::floor(cx)),y0=int(std::floor(cy));
+    const int x1=std::min(x0+1,w-1),y1=std::min(y0+1,h-1);
+    const float tx=cx-float(x0),ty=cy-float(y0);
+    const float v00=buf[(size_t(y0)*w+x0)*3+c];
+    const float v10=buf[(size_t(y0)*w+x1)*3+c];
+    const float v01=buf[(size_t(y1)*w+x0)*3+c];
+    const float v11=buf[(size_t(y1)*w+x1)*3+c];
+    return (v00*(1.f-tx)+v10*tx)*(1.f-ty)+(v01*(1.f-tx)+v11*tx)*ty;
+  };
+
   auto patchMse=[&](size_t f, int x, int y, int nx, int ny) -> float {
     float ssd=0.f;
     int samples=0;
@@ -69,6 +82,28 @@ std::vector<float> temporalStabilize(int w, int h,
     return samples>0 ? ssd/float(samples*3) : 0.f;
   };
 
+  auto patchMseSub=[&](size_t f, int x, int y, float fx, float fy) -> float {
+    float ssd=0.f;
+    int samples=0;
+    for(int py=-1;py<=1;++py) {
+      const int cy=y+py;
+      const float qy=fy+float(py);
+      if(cy<0||cy>=h||qy<0.f||qy>float(h-1)) continue;
+      for(int px=-1;px<=1;++px) {
+        const int cx=x+px;
+        const float qx=fx+float(px);
+        if(cx<0||cx>=w||qx<0.f||qx>float(w-1)) continue;
+        const size_t ci=(size_t(cy)*w+cx)*3;
+        for(int c=0;c<3;++c) {
+          const float d=centerTm[ci+c]-sampleBilinear(neighborTm[f],qx,qy,c);
+          ssd+=d*d;
+        }
+        ++samples;
+      }
+    }
+    return samples>0 ? ssd/float(samples*3) : 0.f;
+  };
+
   auto processRows=[&](int yStart, int yEnd) {
     for(int y=yStart;y<yEnd;++y) {
       if(wasCancelled.load(std::memory_order_relaxed)) return;
@@ -77,6 +112,9 @@ std::vector<float> temporalStabilize(int w, int h,
         const size_t cIdx=(size_t(y)*w+x)*3;
         float sum[3]={center[cIdx],center[cIdx+1],center[cIdx+2]};
         float wSum=1.f;
+        float nbMin[3]={std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),std::numeric_limits<float>::max()};
+        float nbMax[3]={-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()};
+        int validMatches=0;
         for(size_t f=0;f<neighbors.size();++f) {
           int bestX=x,bestY=y;
           float bestDist=patchMse(f,x,y,x,y);
@@ -91,16 +129,49 @@ std::vector<float> temporalStabilize(int w, int h,
               }
             }
           }
+          // Half-pixel sub-pixel refinement when motion/aliasing offset is present.
+          float subX=float(bestX),subY=float(bestY);
+          if(bestDist>fastStaticCutoff && sr>0) {
+            for(int sy=-1;sy<=1;++sy) {
+              for(int sx=-1;sx<=1;++sx) {
+                if(sx==0 && sy==0) continue;
+                const float fx=std::clamp(float(bestX)+0.5f*float(sx),0.f,float(w-1));
+                const float fy=std::clamp(float(bestY)+0.5f*float(sy),0.f,float(h-1));
+                const float mse=patchMseSub(f,x,y,fx,fy);
+                if(mse<bestDist) { bestDist=mse; subX=fx; subY=fy; }
+              }
+            }
+          }
           if(bestDist<=cutoff) {
             const float wgt=std::exp(-bestDist*invH2);
+            const bool isInt=(subX==float(bestX) && subY==float(bestY));
             const size_t nIdx=(size_t(bestY)*w+bestX)*3;
-            for(int c=0;c<3;++c) sum[c]+=wgt*(*neighbors[f])[nIdx+c];
+            for(int c=0;c<3;++c) {
+              const float nv=isInt ? (*neighbors[f])[nIdx+c] : sampleBilinear(*neighbors[f],subX,subY,c);
+              sum[c]+=wgt*nv;
+              nbMin[c]=std::min(nbMin[c],nv);
+              nbMax[c]=std::max(nbMax[c],nv);
+            }
             wSum+=wgt;
+            ++validMatches;
           }
         }
+        // Highlight firefly clamping: when >=2 temporal neighbors track the region,
+        // clamp isolated single-frame spikes to the temporal neighbor envelope.
         for(int c=0;c<3;++c) {
+          float centerVal=center[cIdx+c];
+          if(validMatches>=2) {
+            const float margin=std::max(1e-4f,ts.threshold*0.25f*(1.f+std::fabs(nbMax[c])));
+            const float lo=nbMin[c]-margin;
+            const float hi=nbMax[c]+margin;
+            if(centerVal>hi || centerVal<lo) {
+              const float clamped=std::clamp(centerVal,lo,hi);
+              centerVal=centerVal+ts.strength*(clamped-centerVal);
+              sum[c]+=(centerVal-center[cIdx+c]);
+            }
+          }
           const float avg=sum[c]/wSum;
-          result[cIdx+c]=center[cIdx+c]+ts.strength*(avg-center[cIdx+c]);
+          result[cIdx+c]=centerVal+ts.strength*(avg-centerVal);
         }
       }
     }

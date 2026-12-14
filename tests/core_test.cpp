@@ -72,6 +72,28 @@ int main() {
    for(size_t i=0;i<seq[4].size();++i){b9+=std::pow(seq[4][i]-0.4f,2);a9+=std::pow(out9[i]-0.4f,2);}
    require(a9<b9*0.1,"9-frame multithreaded temporal stabilization"); ++checks;
   }
+  // Highlight firefly clamping: isolated single-frame spike on static background.
+  {
+   ion::TemporalSettings tsf{1,1.0f,0.25f,2};
+   std::vector<float> s0(32*32*3,0.2f),s1(32*32*3,0.2f),s2(32*32*3,0.2f);
+   for(int c=0;c<3;++c) s1[(16*32+16)*3+c]=25.0f;
+   auto fout=ion::temporalStabilize(32,32,{&s0,&s1,&s2},1,tsf);
+   require(fout[(16*32+16)*3]<0.5f,"highlight firefly clamping"); ++checks;
+  }
+  // Sub-pixel alignment: half-pixel shifted edge across frames.
+  {
+   ion::TemporalSettings tss{1,1.0f,0.15f,2};
+   std::vector<float> e0(32*32*3,0.1f),e1(32*32*3,0.1f),e2(32*32*3,0.1f);
+   auto fillEdge=[](std::vector<float>& b, float cx) {
+    for(int y=0;y<32;++y) for(int x=0;x<32;++x) {
+     float v=std::clamp(float(x)-cx,0.f,1.f)*0.8f+0.1f;
+     for(int c=0;c<3;++c) b[(y*32+x)*3+c]=v;
+    }
+   };
+   fillEdge(e0,15.0f); fillEdge(e1,15.5f); fillEdge(e2,16.0f);
+   auto eout=ion::temporalStabilize(32,32,{&e0,&e1,&e2},1,tss);
+   require(std::abs(eout[(16*32+16)*3]-e1[(16*32+16)*3])<0.08f,"sub-pixel edge alignment"); ++checks;
+  }
  }
  std::cout<<checks<<" scenarios passed\n";
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
