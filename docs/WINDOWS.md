@@ -19,7 +19,7 @@ release gates in VALIDATION.md. Windows DLLs have now been compiled in CI agains
 1. Download the Windows ZIP matching your Nuke version; extract it.
 2. Open a terminal in its IntelOIDN directory and run
    `py install.py --nuke-version 15.1` using Python 3.9+. For Nuke 17.0 use `py install.py --nuke-version 17.0`.
-3. Restart Nuke and select Filter > Intel OIDN Denoise.
+3. Restart Nuke and select Custom > Intel OIDN Denoise.
 
 The package includes a double-click Install-Windows.cmd launcher; it finds the matching installed Nuke and runs install.py with Nuke's own Python in terminal mode. No Python runtime is bundled and no system Python is required. An existing usable Nuke installation/license is required. For custom Nuke locations it opens a file chooser. This is not a graphical setup wizard. It will
 bundle dependencies and avoid requiring user-side compilation. Windows DLL search

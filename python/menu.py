@@ -136,4 +136,3 @@ def _ion_create_write(node):
 nuke._intel_oidn_pick_aovs = _ion_pick_aovs
 nuke._intel_oidn_create_write = _ion_create_write
 nuke.menu('Nodes').addCommand('Custom/Intel OIDN Denoise', 'nuke.createNode("IntelOIDNDenoise")', icon='IntelOIDN.png')
-nuke.menu('Nodes').addCommand('Filter/Intel OIDN Denoise', 'nuke.createNode("IntelOIDNDenoise")', icon='IntelOIDN.png')

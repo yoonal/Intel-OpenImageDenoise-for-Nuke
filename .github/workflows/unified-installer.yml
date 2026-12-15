@@ -134,7 +134,13 @@ jobs:
         if: steps.sdk.outputs.skip != 'true'
         shell: pwsh
         run: |
-          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --oidn "$env:OIDN_ROOT" --nuke '${{ matrix.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-Nuke${{ matrix.nuke }}-Windows-x86_64'
+          $ErrorActionPreference = 'Stop'
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vcRedist = Get-ChildItem (Join-Path $vsPath 'VC\Redist\MSVC') -Directory -Recurse -Filter 'Microsoft.VC143.CRT' |
+            Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC143\.CRT$' -and $_.FullName -notmatch 'onecore|debug_nonredist|spectre' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$vcRedist) { throw 'Microsoft.VC143.CRT (x64) not found' }
+          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --worker build/Release/IntelOIDNWorker.exe --vc-redist "$($vcRedist.FullName)" --oidn "$env:OIDN_ROOT" --nuke '${{ matrix.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-Nuke${{ matrix.nuke }}-Windows-x86_64'
           exit $LASTEXITCODE
 
       - uses: actions/upload-artifact@v4
@@ -172,16 +178,26 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}' } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v0.1.8-preview' }
+          $tag = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}' } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v0.3.2' }
           $ver = $tag -replace '^v','' -replace '-preview$',''
           "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
           "RELEASE_VER=$ver" >> $env:GITHUB_ENV
 
           $sources = @(Get-ChildItem native -Filter *.zip | ForEach-Object { $_.FullName })
           if (!$sources) { throw 'No freshly compiled native packages found' }
-          $hipArgs = @()
-          if (Test-Path 'hip6/OpenImageDenoise_device_hip.dll') { $hipArgs = @('--override-lib', 'hip6/OpenImageDenoise_device_hip.dll') }
-          python tools/unified_payload.py @sources @hipArgs --version $ver --output dist/payload.zip
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vcRedist = Get-ChildItem (Join-Path $vsPath 'VC\Redist\MSVC') -Directory -Recurse -Filter 'Microsoft.VC143.CRT' |
+            Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC143\.CRT$' -and $_.FullName -notmatch 'onecore|debug_nonredist|spectre' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$vcRedist) { throw 'Microsoft.VC143.CRT (x64) not found' }
+          $overrideArgs = @()
+          if (Test-Path 'hip6/OpenImageDenoise_device_hip.dll') { $overrideArgs += @('--override-lib', 'hip6/OpenImageDenoise_device_hip.dll') }
+          foreach ($crt in @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+            $crtFile = Join-Path $vcRedist.FullName $crt
+            if (!(Test-Path $crtFile)) { throw "Missing VC CRT DLL: $crtFile" }
+            $overrideArgs += @('--override-lib', $crtFile)
+          }
+          python tools/unified_payload.py @sources @overrideArgs --version $ver --output dist/payload.zip
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
           $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -253,7 +269,7 @@ jobs:
             if ($tag -like '*-preview') {
               gh release create $tag --repo $env:GITHUB_REPOSITORY --prerelease --title "$ver preview - compact Windows EXE installer" --notes 'Freshly compiled from latest main sources with AMD HIP 6 support (amdhip64_6.dll), unified UI, EXR auto-guide detection, Post-OIDN temporal stabilization, and Create EXR Write.'
             } else {
-              gh release create $tag --repo $env:GITHUB_REPOSITORY --title "v$ver - Intel OIDN for Nuke (Windows x64)" --notes 'Official Windows x64 release for Nuke 14.0-17.1 with OIDN 2.5.1, AMD HIP 6 (amdhip64_6.dll), Post-OIDN / Pre+Post temporal stabilization with multi-frame LRU cache, dynamic UI visibility, Maya-style Select AOV(s) picker, EXR auto-guide detection, and Create EXR Write (32-bit float lossless multi-layer EXR).'
+              gh release create $tag --repo $env:GITHUB_REPOSITORY --title "v$ver - Intel OIDN for Nuke (Windows x64)" --notes 'Official Windows x64 release for Nuke 14.0-17.1 with OIDN 2.5.1. Fixes Nuke 14/15 (including 15.2v7) crash via _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR and isolated IntelOIDNWorker.exe + VC143 CRT runtime, removes duplicate Filter menu entry (Custom menu only), and includes AMD HIP 6, Post-OIDN / Pre+Post temporal stabilization with sub-pixel alignment and highlight firefly clamping, dynamic UI, Select AOV(s) picker, EXR auto-guide detection, and Create EXR Write.'
             }
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }

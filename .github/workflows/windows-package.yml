@@ -137,7 +137,13 @@ jobs:
       - name: Bundle compiled plugin
         shell: pwsh
         run: |
-          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --oidn "$env:OIDN_ROOT" --nuke '${{ matrix.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-0.1.0-Nuke${{ matrix.nuke }}-Windows-x86_64'
+          $ErrorActionPreference = 'Stop'
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $vcRedist = Get-ChildItem (Join-Path $vsPath 'VC\Redist\MSVC') -Directory -Recurse -Filter 'Microsoft.VC143.CRT' |
+            Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC143\.CRT$' -and $_.FullName -notmatch 'onecore|debug_nonredist|spectre' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$vcRedist) { throw 'Microsoft.VC143.CRT (x64) not found' }
+          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --worker build/Release/IntelOIDNWorker.exe --vc-redist "$($vcRedist.FullName)" --oidn "$env:OIDN_ROOT" --nuke '${{ matrix.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-0.3.2-Nuke${{ matrix.nuke }}-Windows-x86_64'
           exit $LASTEXITCODE
       - name: Smoke test installation logic (host Python; Nuke launcher requires licensing)
         shell: pwsh

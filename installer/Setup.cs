@@ -211,7 +211,7 @@ static class Setup {
                         status.Text = "Installing plugin files and updating init.py...";
                         ThreadPool.QueueUserWorkItem(delegate {
                             string message; bool success;
-                            try { payload.Install(target); message = "Installation complete! Restart Nuke, then use Filter > Intel OIDN Denoise."; success = true; }
+                            try { payload.Install(target); message = "Installation complete! Restart Nuke, then use Custom > Intel OIDN Denoise."; success = true; }
                             catch (Exception e) { message = e.Message; success = false; }
                             form.BeginInvoke(new Action(delegate {
                                 busy = false;
@@ -225,7 +225,7 @@ static class Setup {
                                     install.Text = "Reinstall";
                                     close.Text = "Finish";
                                     form.AcceptButton = close;
-                                    MessageBox.Show(form, "Installation complete!\n\nInstalled Nuke versions: " + payload.Versions + "\nTarget folder: " + target + "\n\nRestart Nuke, then use Filter > Intel OIDN Denoise.", "Intel OIDN for Nuke - Installed", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                    MessageBox.Show(form, "Installation complete!\n\nInstalled Nuke versions: " + payload.Versions + "\nTarget folder: " + target + "\n\nRestart Nuke, then use Custom > Intel OIDN Denoise.", "Intel OIDN for Nuke - Installed", MessageBoxButtons.OK, MessageBoxIcon.Information);
                                 } else {
                                     progress.Visible = false;
                                     progress.Value = 0;

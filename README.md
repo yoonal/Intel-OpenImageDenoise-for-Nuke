@@ -1,4 +1,4 @@
-> Latest: [Windows x64 0.3.1 EXE](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/releases/download/v0.3.1/IntelOIDN-Setup-0.3.1-Win64.exe) includes freshly compiled Nuke 14.0–17.1, AMD HIP 6 (`amdhip64_6.dll`), EXR auto-guide detection, Maya-style `Select AOV(s)...` multi-layer picker, `Post-OIDN` / `Pre + Post` temporal stabilization with sub-pixel alignment, highlight firefly clamping & multi-frame cache, dynamic panel visibility, and `Create EXR Write` (32-bit float multi-layer EXR). One shared OIDN runtime; no bundled Python or PowerShell. See [coverage evidence](docs/COMPATIBILITY.md).
+> Latest: [Windows x64 0.3.2 EXE](https://github.com/yoonal/Intel-OpenImageDenoise-for-Nuke/releases/download/v0.3.2/IntelOIDN-Setup-0.3.2-Win64.exe) includes freshly compiled Nuke 14.0–17.1 with isolated `IntelOIDNWorker.exe` + VC143 runtime (fixing Nuke 14/15 `msvcp140.dll` mutex crash), Custom-only menu entry, AMD HIP 6 (`amdhip64_6.dll`), EXR auto-guide detection, Maya-style `Select AOV(s)...` multi-layer picker, `Post-OIDN` / `Pre + Post` temporal stabilization with sub-pixel alignment, highlight firefly clamping & multi-frame cache, dynamic panel visibility, and `Create EXR Write` (32-bit float multi-layer EXR). One shared OIDN runtime; no bundled Python or PowerShell. See [coverage evidence](docs/COMPATIBILITY.md).
 
 # Intel OpenImageDenoise for Nuke
 
@@ -17,7 +17,7 @@ not include a Nuke application, SDK, or an extra Python runtime.
 
 ## Node design
 
-`Filter > Intel OIDN Denoise` creates `IntelOIDNDenoise`, distinct from the old
+`Custom > Intel OIDN Denoise` creates `IntelOIDNDenoise`, distinct from the old
 `Denoiser` node, so existing scripts retain their original behavior.
 
 | Panel | Controls |
@@ -84,7 +84,7 @@ rights are required. The installer checks compatibility and hashes, installs int
 version-aware loader. Identical reinstalls are a no-op; upgrades keep a `.previous`
 installation, and refuse to overwrite an existing rollback copy.
 
-Restart Nuke and create the node from the Filter menu. For uninstall, remove that
+Restart Nuke and create the node from the Custom menu. For uninstall, remove that
 version's `~/.nuke/IntelOIDN/15.1` directory. The loader becomes inactive for that
 version; to remove it completely, delete only the marked IntelOIDN block from
 `init.py`. For rollback, close Nuke and swap the version directory with its

@@ -23,7 +23,7 @@ OIDN 测试程序、示例程序和 PDF，保留必要许可证。用户配置�
 1. 关闭 Nuke，运行 EXE。
 2. 默认选择用户 .nuke 配置目录；自定义配置目录可 Browse 选择。
 3. 点击 Install，成功后重启 Nuke。
-4. 在已支持的 Nuke 中选择 Filter > Intel OIDN Denoise。
+4. 在已支持的 Nuke 中选择 Custom > Intel OIDN Denoise。
 
 ## 旧脚本故障修复
 

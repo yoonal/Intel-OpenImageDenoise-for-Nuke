@@ -22,13 +22,20 @@ class PackageTests(unittest.TestCase):
             root = Path(temp)
             dll = root / 'IntelOIDNDenoise.dll'
             dll.write_bytes(b'SYNTHETIC TEST FIXTURE - NOT EXECUTABLE')
+            worker = root / 'IntelOIDNWorker.exe'
+            worker.write_bytes(b'SYNTHETIC WORKER FIXTURE')
+            vc_redist = root / 'vc_redist'
+            vc_redist.mkdir()
+            for crt in ('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'):
+                (vc_redist / crt).write_bytes(b'fixture-' + crt.encode())
             oidn = root / 'oidn'
             (oidn / 'bin').mkdir(parents=True)
             (oidn / 'bin/OpenImageDenoise.dll').write_bytes(b'fixture')
             (oidn / 'doc').mkdir()
             (oidn / 'doc/LICENSE.txt').write_text('fixture notice')
             for version in ('15.1', '17.0'):
-                path = packager.bundle(dll, oidn, version, 'Windows', 'x86_64', root / version)
+                path = packager.bundle(dll, oidn, version, 'Windows', 'x86_64', root / version,
+                                       worker=worker, vc_redist=vc_redist)
                 extracted = root / ('extracted-' + version)
                 with zipfile.ZipFile(path) as archive:
                     archive.extractall(extracted)
@@ -39,6 +46,11 @@ class PackageTests(unittest.TestCase):
                     self.assertEqual(hashlib.sha256((package / name).read_bytes()).hexdigest(), digest)
                 result = installer.install(package, root / 'home', version, 'Windows', 'AMD64')
                 self.assertTrue((result / 'lib/OpenImageDenoise.dll').is_file())
+                self.assertTrue((result / 'lib/IntelOIDNWorker.exe').is_file())
+                self.assertTrue((result / 'lib/msvcp140.dll').is_file())
                 self.assertTrue((result / 'init.py').is_file())
+                menu_text = (result / 'menu.py').read_text()
+                self.assertIn('Custom/Intel OIDN Denoise', menu_text)
+                self.assertNotIn('Filter/Intel OIDN Denoise', menu_text)
             self.assertTrue((root / 'home/IntelOIDN/15.1').is_dir())
             self.assertTrue((root / 'home/IntelOIDN/17.0').is_dir())

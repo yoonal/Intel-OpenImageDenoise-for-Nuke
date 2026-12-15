@@ -3,7 +3,12 @@
 #include <DDImage/Knobs.h>
 #include <DDImage/Knob.h>
 #include <DDImage/Interest.h>
+#ifdef _WIN32
+#include "temporal.h"
+#include "worker_client.h"
+#else
 #include "core.h"
+#endif
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -13,8 +18,19 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <utility>
 using namespace DD::Image;
 namespace {
+std::vector<float> runDenoise(int w,int h,const std::vector<float>& color,
+ const std::vector<float>& albedo,const std::vector<float>& normal,
+ const ion::DenoiseParams& params,std::function<bool()> cancelled) {
+#ifdef _WIN32
+ return ion::denoiseViaWorker(w,h,color,albedo,normal,params,std::move(cancelled));
+#else
+ return ion::denoise(w,h,color,albedo,normal,ion::toSettings(params),std::move(cancelled));
+#endif
+}
+
 const char* qualities[]={"Fast preview","Balanced","High quality",nullptr};
 const char* aovModes[]={"Beauty (RGB) only","Selected AOV(s)","Auto AOVs (exclude utility)",nullptr};
 const char* temporalModes[]={"Pre-OIDN (fast)","Post-OIDN (best stability)","Pre + Post (max smooth)",nullptr};
@@ -68,8 +84,8 @@ struct OidnFrameCache {
  }
 };
 OidnFrameCache& frameCache() {
- static OidnFrameCache cache;
- return cache;
+ static OidnFrameCache* cache=new OidnFrameCache();
+ return *cache;
 }
 
 class IntelOIDN : public PlanarIop {
@@ -146,7 +162,7 @@ public:
  }
  void updateKnobVisibility() {
   auto intKnobVal=[&](const char* name,int fallback) -> int {
-   if(Knob* kn=knob(name)) return int(kn->get<double>());
+   if(Knob* kn=knob(name)) return int(kn->get_value());
    return fallback;
   };
   const bool showSelectedAov=(intKnobVal("aov_mode",aov_mode_)==1);
@@ -164,6 +180,7 @@ public:
   if(Knob* kn=knob("threads")) kn->visible(showThreads);
  }
  int knob_changed(Knob* k) override {
+  if(!k) return PlanarIop::knob_changed(k);
   if(k==&Knob::showPanel || k->is("aov_mode") || k->is("temporal_radius") || k->is("device")) {
    updateKnobVisibility();
    return 1;
@@ -185,7 +202,8 @@ public:
  void _validate(bool for_real) {
   copy_info();
   for(int i=0;i<node_inputs();++i) {
-   for(int k=1;k<split_input(i);++k) {
+   const int startK=(i==0)?1:0;
+   for(int k=startK;k<split_input(i);++k) {
     if(Iop* in=dynamic_cast<Iop*>(Op::input(i,k))) in->validate(for_real);
    }
   }
@@ -266,6 +284,7 @@ public:
   if(aborted()||cancelled()||!input(0))return;
   try {
    const Box bounds=info().format(); const int w=bounds.w(),h=bounds.h();
+   if(w<=0 || h<=0 || plane.channels().empty()) return;
    const Hash key=computeCacheKey(bounds);
    if(cached_hash_!=key || cached_bounds_!=bounds || cached_channels_.empty()) {
     auto fetchChannels=[&](Iop* in,const ChannelSet& chans,std::vector<float>& dstBuf,Channel outCh[3],bool strictFormat) -> bool {
@@ -370,10 +389,9 @@ public:
      if(targets.empty()) targets.push_back(Mask_RGB);
     }
 
-    ion::Settings settings; settings.quality=static_cast<ion::Quality>(quality_);
-    const oidn::DeviceType types[]={oidn::DeviceType::Default,oidn::DeviceType::CPU,oidn::DeviceType::SYCL,oidn::DeviceType::CUDA,oidn::DeviceType::HIP,oidn::DeviceType::Metal};
+    ion::DenoiseParams settings; settings.quality=static_cast<ion::Quality>(quality_);
     if(device_<0||device_>5||quality_<0||quality_>2)throw std::runtime_error("Invalid device or quality selection");
-    settings.device=types[device_]; settings.hdr=hdr_;settings.mix=float(mix_);
+    settings.device=static_cast<ion::Device>(device_); settings.hdr=hdr_;settings.mix=float(mix_);
     settings.residual=residual_;settings.threads=threads_;settings.memoryMB=memory_;
     settings.prefilter=guidance_==0;settings.cleanAux=guidance_==1;
 
@@ -430,10 +448,10 @@ public:
         for(const auto& b : neighborBufs) framePtrs.push_back(&b);
         preStab=ion::temporalStabilize(w,h,framePtrs,0,ts,[&]{return aborted()||cancelled();});
        }
-       denoised=ion::denoise(w,h,preStab,guideAlbedo,guideNormal,settings,[&]{return aborted()||cancelled();});
+       denoised=runDenoise(w,h,preStab,guideAlbedo,guideNormal,settings,[&]{return aborted()||cancelled();});
       } else {
        // Post-OIDN (tMode==1) or Pre + Post (tMode==2): stabilize OIDN outputs across frames with LRU cache.
-       ion::Settings pureSettings=settings;
+       ion::DenoiseParams pureSettings=settings;
        pureSettings.mix=1.f;
        pureSettings.residual=false;
 
@@ -458,7 +476,7 @@ public:
          fetchGuidesForFrame(splitIdx,fBeauty,fAlb,fNorm);
         }
         if(aborted()||cancelled()) return {};
-        auto out=std::make_shared<std::vector<float>>(ion::denoise(w,h,fColor,fAlb,fNorm,pureSettings,[&]{return aborted()||cancelled();}));
+        auto out=std::make_shared<std::vector<float>>(runDenoise(w,h,fColor,fAlb,fNorm,pureSettings,[&]{return aborted()||cancelled();}));
         frameCache().put(fKey,out);
         return out;
        };
@@ -481,7 +499,7 @@ public:
          for(const auto& b : neighborRaw) rawPtrs.push_back(&b);
          preStab=ion::temporalStabilize(w,h,rawPtrs,0,ts,[&]{return aborted()||cancelled();});
         }
-        centerDenoised=std::make_shared<std::vector<float>>(ion::denoise(w,h,preStab,guideAlbedo,guideNormal,pureSettings,[&]{return aborted()||cancelled();}));
+        centerDenoised=std::make_shared<std::vector<float>>(runDenoise(w,h,preStab,guideAlbedo,guideNormal,pureSettings,[&]{return aborted()||cancelled();}));
        } else {
         centerDenoised=getOrDenoiseFrame(0,&colorBuf);
        }
@@ -506,7 +524,7 @@ public:
         denoised[i]=residual_ ? (colorBuf[i]-denoised[i]) : (colorBuf[i]+m*(denoised[i]-colorBuf[i]));
       }
      } else {
-      denoised=ion::denoise(w,h,colorBuf,guideAlbedo,guideNormal,settings,[&]{return aborted()||cancelled();});
+      denoised=runDenoise(w,h,colorBuf,guideAlbedo,guideNormal,settings,[&]{return aborted()||cancelled();});
      }
      for(int c=0;c<3;++c) {
       auto& chOut=newCache[int(layerCh[c])];

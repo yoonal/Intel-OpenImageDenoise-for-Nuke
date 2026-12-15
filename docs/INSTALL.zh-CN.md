@@ -13,7 +13,7 @@ Nuke 中验证节点加载与实际渲染，因此属于开发预览版。
 1. 下载与你 Nuke 主次版本匹配的 ZIP，并完整解压，不要直接在 ZIP 内运行。
 2. 双击 `IntelOIDN/Install-Windows.cmd`。脚本查找对应 Nuke；自定义安装路径会弹出文件选择窗口。
 3. 它用 Nuke 自带的 Python 运行安装，安装到用户 `.nuke/IntelOIDN/<版本>`。
-4. 重启 Nuke，在 Filter 菜单选择 **Intel OIDN Denoise**。
+4. 重启 Nuke，在 Custom 菜单选择 **Intel OIDN Denoise**。
 
 双击方式使用 Nuke 的终端模式，需要你的 Nuke 安装和许可证可用。若 PowerShell
 策略或终端许可阻止运行，可在相应版本 Nuke 的 Script Editor 执行：

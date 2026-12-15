@@ -1,9 +1,7 @@
 #pragma once
+#include "temporal.h"
 #include <OpenImageDenoise/oidn.hpp>
-#include <vector>
-#include <functional>
 namespace ion {
-enum class Quality { Fast, Balanced, High };
 struct Settings {
   oidn::DeviceType device = oidn::DeviceType::Default;
   Quality quality = Quality::High;
@@ -12,16 +10,30 @@ struct Settings {
   float mix = 1.f;
   bool residual = false;
 };
-struct TemporalSettings {
-  int radius = 0;        // 0 = disabled, 1 = 3 frames, 2 = 5 frames
-  float strength = 0.7f; // 0..1 temporal blend weight
-  float threshold = 0.15f; // anti-ghosting sensitivity (smaller = stricter)
-  int searchRadius = 2;  // spatial patch-match search radius in pixels
-};
-// Patch-matched temporal stabilization across multi-frame RGB buffers (center frame + neighbors).
-std::vector<float> temporalStabilize(int width, int height,
- const std::vector<const std::vector<float>*>& frames, int centerIndex,
- const TemporalSettings&, std::function<bool()> cancelled = {});
+inline oidn::DeviceType toOidnDevice(Device d) {
+  switch(d) {
+    case Device::Default: return oidn::DeviceType::Default;
+    case Device::CPU: return oidn::DeviceType::CPU;
+    case Device::SYCL: return oidn::DeviceType::SYCL;
+    case Device::CUDA: return oidn::DeviceType::CUDA;
+    case Device::HIP: return oidn::DeviceType::HIP;
+    case Device::Metal: return oidn::DeviceType::Metal;
+  }
+  return oidn::DeviceType::Default;
+}
+inline Settings toSettings(const DenoiseParams& p) {
+  Settings s;
+  s.device = toOidnDevice(p.device);
+  s.quality = p.quality;
+  s.hdr = p.hdr;
+  s.cleanAux = p.cleanAux;
+  s.prefilter = p.prefilter;
+  s.threads = p.threads;
+  s.memoryMB = p.memoryMB;
+  s.mix = p.mix;
+  s.residual = p.residual;
+  return s;
+}
 // Packed RGB, scene-linear color, linear albedo, signed normals. Alpha stays in host.
 std::vector<float> denoise(int width, int height, const std::vector<float>& color,
  const std::vector<float>& albedo, const std::vector<float>& normal,
