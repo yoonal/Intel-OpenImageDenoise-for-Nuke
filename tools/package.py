@@ -60,7 +60,7 @@ def bundle(binary, oidn, nuke, system, arch, output, worker=None, vc_redist=None
         files = {str(p.relative_to(stage)).replace('\\', '/'):
                  hashlib.sha256(p.read_bytes()).hexdigest()
                  for p in stage.rglob('*') if p.is_file()}
-        (stage / 'manifest.json').write_text(json.dumps(dict(version='0.3.2', oidn='2.5.1',
+        (stage / 'manifest.json').write_text(json.dumps(dict(version='0.3.3', oidn='2.5.1',
             nuke=nuke, system=system, arch=arch, files=files), indent=2))
         output.parent.mkdir(parents=True, exist_ok=True)
         return shutil.make_archive(str(output), 'zip', work, 'IntelOIDN')

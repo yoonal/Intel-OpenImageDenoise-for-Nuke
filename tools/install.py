@@ -132,7 +132,7 @@ if __name__ == '__main__':
             if actual != version:
                 raise ValueError('This package requires Nuke ' + version + ', running ' + actual)
         print('Installed:', install(args.package, args.nuke_home, version))
-        print('Restart Nuke, then select Custom > Intel OIDN Denoise.')
+        print('Restart Nuke, then select ZL_Tools > CG > Intel OIDN Denoise.')
     except Exception as exc:
         message = 'Installation failed: ' + str(exc)
         if nuke is not None and getattr(nuke, 'GUI', False):

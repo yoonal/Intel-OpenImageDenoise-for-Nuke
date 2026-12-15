@@ -178,7 +178,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}' } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v0.3.2' }
+          $tag = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}' } elseif ('${{ inputs.tag }}') { '${{ inputs.tag }}' } else { 'v0.3.3' }
           $ver = $tag -replace '^v','' -replace '-preview$',''
           "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
           "RELEASE_VER=$ver" >> $env:GITHUB_ENV
@@ -269,7 +269,7 @@ jobs:
             if ($tag -like '*-preview') {
               gh release create $tag --repo $env:GITHUB_REPOSITORY --prerelease --title "$ver preview - compact Windows EXE installer" --notes 'Freshly compiled from latest main sources with AMD HIP 6 support (amdhip64_6.dll), unified UI, EXR auto-guide detection, Post-OIDN temporal stabilization, and Create EXR Write.'
             } else {
-              gh release create $tag --repo $env:GITHUB_REPOSITORY --title "v$ver - Intel OIDN for Nuke (Windows x64)" --notes 'Official Windows x64 release for Nuke 14.0-17.1 with OIDN 2.5.1. Fixes Nuke 14/15 (including 15.2v7) crash via _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR and isolated IntelOIDNWorker.exe + VC143 CRT runtime, removes duplicate Filter menu entry (Custom menu only), and includes AMD HIP 6, Post-OIDN / Pre+Post temporal stabilization with sub-pixel alignment and highlight firefly clamping, dynamic UI, Select AOV(s) picker, EXR auto-guide detection, and Create EXR Write.'
+              gh release create $tag --repo $env:GITHUB_REPOSITORY --title "v$ver - Intel OIDN for Nuke (Windows x64)" --notes 'Official Windows x64 release for Nuke 14.0-17.1 with OIDN 2.5.1. Registers node under ZL_Tools > CG > Intel OIDN Denoise (no Custom or Filter menu entries), fixes Nuke 14/15 (including 15.2v7) crash via _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR and isolated IntelOIDNWorker.exe + VC143 CRT runtime, and includes AMD HIP 6, Post-OIDN / Pre+Post temporal stabilization with sub-pixel alignment and highlight firefly clamping, dynamic UI, Select AOV(s) picker, EXR auto-guide detection, and Create EXR Write.'
             }
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }

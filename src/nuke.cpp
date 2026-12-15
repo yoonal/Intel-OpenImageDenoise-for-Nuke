@@ -564,5 +564,5 @@ public:
  }
 };
 Iop* build(Node* n){return new IntelOIDN(n);}
-const Iop::Description description("IntelOIDNDenoise","Custom/Intel OIDN Denoise",build);
+const Iop::Description description("IntelOIDNDenoise","ZL_Tools/CG/Intel OIDN Denoise",build);
 }

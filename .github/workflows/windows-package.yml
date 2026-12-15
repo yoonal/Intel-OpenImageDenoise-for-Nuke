@@ -143,7 +143,7 @@ jobs:
             Where-Object { $_.FullName -match '\\x64\\Microsoft\.VC143\.CRT$' -and $_.FullName -notmatch 'onecore|debug_nonredist|spectre' } |
             Sort-Object FullName -Descending | Select-Object -First 1
           if (!$vcRedist) { throw 'Microsoft.VC143.CRT (x64) not found' }
-          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --worker build/Release/IntelOIDNWorker.exe --vc-redist "$($vcRedist.FullName)" --oidn "$env:OIDN_ROOT" --nuke '${{ matrix.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-0.3.2-Nuke${{ matrix.nuke }}-Windows-x86_64'
+          python tools/package.py --binary build/Release/IntelOIDNDenoise.dll --worker build/Release/IntelOIDNWorker.exe --vc-redist "$($vcRedist.FullName)" --oidn "$env:OIDN_ROOT" --nuke '${{ matrix.nuke }}' --system Windows --arch x86_64 --output 'dist/IntelOIDN-0.3.3-Nuke${{ matrix.nuke }}-Windows-x86_64'
           exit $LASTEXITCODE
       - name: Smoke test installation logic (host Python; Nuke launcher requires licensing)
         shell: pwsh

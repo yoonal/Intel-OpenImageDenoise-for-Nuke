@@ -69,7 +69,8 @@ for version in manifest['supported_nuke']:
     if '_Mtx_lock' in msvcp:
         assert '_Mtx_init_in_situ' in msvcp, (version, 'missing _Mtx_init_in_situ')
     menu_text = (root / 'IntelOIDN/plugins' / version / 'menu.py').read_text()
-    assert 'Custom/Intel OIDN Denoise' in menu_text, version
+    assert 'ZL_Tools/CG/Intel OIDN Denoise' in menu_text, version
+    assert 'Custom/Intel OIDN Denoise' not in menu_text, version
     assert 'Filter/Intel OIDN Denoise' not in menu_text, version
 assert not list((root / 'IntelOIDN').rglob('*.ps1'))
 assert not list((root / 'IntelOIDN').rglob('python.exe'))

@@ -73,7 +73,7 @@ def _verify_plugin_abi(binary, nuke_version):
         )
 
 
-def build(sources, output, override_libs=None, version='0.3.2'):
+def build(sources, output, override_libs=None, version='0.3.3'):
     repo = Path(__file__).resolve().parents[1]
     icon_file = repo / 'python/IntelOIDN.png'
     menu_bytes = (repo / 'python/menu.py').read_bytes()
@@ -151,6 +151,6 @@ if __name__ == '__main__':
     parser.add_argument('sources', nargs='+')
     parser.add_argument('--output', required=True)
     parser.add_argument('--override-lib', action='append', default=[])
-    parser.add_argument('--version', default='0.3.2')
+    parser.add_argument('--version', default='0.3.3')
     args = parser.parse_args()
     build(args.sources, args.output, args.override_lib, args.version)
